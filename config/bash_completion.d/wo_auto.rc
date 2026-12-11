@@ -1,378 +1,274 @@
-_wo_complete()
-{
-    local cur prev BASE_LEVEL
+# Bash completion for WordOps (isolated PHP-FPM fork)
 
-    COMPREPLY=()
-    cur=${COMP_WORDS[COMP_CWORD]}
-    prev=${COMP_WORDS[COMP_CWORD-1]}
-    mprev=${COMP_WORDS[COMP_CWORD-2]}
-
-
-    # SETUP THE BASE LEVEL (everything after "wo")
-    if [ $COMP_CWORD -eq 1 ]; then
-        COMPREPLY=( $(compgen \
-                      -W "stack site debug clean secure import-slow-log log update sync info maintenance --version --help --quiet" \
-                      -- $cur) )
-
-
-    # SETUP THE SECOND LEVEL (EVERYTHING AFTER "wo second")
-    elif [ $COMP_CWORD -eq 2 ]; then
-        case "$prev" in
-
-            # HANDLE EVERYTHING AFTER THE SECOND LEVEL NAMESPACE
-            "clean")
-                COMPREPLY=( $(compgen \
-                              -W "--opcache --fastcgi --redis --all" \
-                              -- $cur) )
-                ;;
-
-            # IF YOU HAD ANOTHER CONTROLLER, YOU'D HANDLE THAT HERE
-            "debug")
-                COMPREPLY=( $(compgen \
-                              -W "$(command find /etc/nginx/sites-enabled/ -type l -printf "%P " 2> /dev/null)  --nginx --php --php73 --fpm --fpm7 --mysql -i --interactive --all --import-slow-log --import-slow-log-interval= --nginx=off --php=off --php73=off --fpm=off --fpm7=off --mysql=off --all=off  " \
-                              -- $cur) )
-                ;;
-
-            "stack")
-                COMPREPLY=( $(compgen \
-                              -W "upgrade install migrate purge reload remove restart start status stop" \
-                              -- $cur) )
-                ;;
-
-            "site")
-                COMPREPLY=( $(compgen \
-                              -W "cd create delete disable edit enable info list log show update" \
-                              -- $cur) )
-                ;;
-
-            "secure")
-                COMPREPLY=( $(compgen \
-                              -W "--auth --port --ip --ssh --sshport" \
-                              -- $cur) )
-                ;;
-
-            "info")
-                COMPREPLY=( $(compgen \
-                              -W "--mysql --php --php74 --php80 --php81 --php82 --php83 --php84 --php85 --nginx" \
-                              -- $cur) )
-                ;;
-
-            "log")
-                COMPREPLY=( $(compgen \
-                              -W "show reset gzip" \
-                              -- $cur) )
-                ;;
-
-            # EVERYTHING ELSE
-            *)
-                ;;
-        esac
-
-    # SETUP THE THIRD LEVEL (EVERYTHING AFTER "wo second third")
-    elif [ $COMP_CWORD -eq 3 ]; then
-        case "$prev" in
-            # HANDLE EVERYTHING AFTER THE THIRD LEVEL NAMESPACE
-            "install" | "purge" | "remove" )
-                COMPREPLY=( $(compgen \
-                              -W "--web --admin --security --nginx --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --wpcli --phpmyadmin --adminer --utils --redis --phpredisadmin --composer --netdata --fail2ban --ufw --dashboard --proftpd --clamav --sendmail --ngxblocker --mysqlclient --mysqltuner --extplorer --nanorc --cheat --brotli --all --force" \
-                              -- $cur) )
-                ;;
-            "upgrade" )
-                COMPREPLY=( $(compgen \
-                              -W "--web --admin --utils --nginx --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --all --netdata --composer --phpmyadmin --adminer --dashboard --mysqltuner --wpcli --force" \
-                              -- $cur) )
-                ;;
-            "migrate")
-                COMPREPLY=( $(compgen \
-                              -W "--mariadb --nginx --force" \
-                              -- $cur) )
-                ;;
-            "start" | "stop" | "reload" | "restart" | "status")
-                COMPREPLY=( $(compgen \
-                              -W "--nginx --php --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --redis --fail2ban --ufw --netdata -proftpd" \
-                              -- $cur) )
-                ;;
-            "list")
-                COMPREPLY=( $(compgen \
-                              -W "--enabled --disabled" \
-                              -- $cur) )
-                ;;
-
-            "edit" | "enable" | "info" | "log" | "show" | "cd" | "delete")
-                if [ ""${COMP_WORDS[1]}"" == "log" ]; then
-                    COMPREPLY=( $(compgen \
-                                  -W "$(find /etc/nginx/sites-available/ -type f -printf "%P " 2> /dev/null) --nginx --php --fpm --mysql --access" \
-                                  -- $cur) )
-                else
-                    COMPREPLY=( $(compgen \
-                                -W "$(find /etc/nginx/sites-available/ -type f -printf "%P " 2> /dev/null)" \
-                                -- $cur) )
-                fi
-                ;;
-            "update")
-                COMPREPLY=( $(compgen \
-                            -W "$(find /etc/nginx/sites-available/ -type f -printf "%P " 2> /dev/null) --all" \
-                            -- $cur) )
-                ;;
-            "gzip")
-                COMPREPLY=( $(compgen \
-                              -W "$(find /etc/nginx/sites-available/ -type f -printf "%P " 2> /dev/null) --nginx --php --fpm --mysql  --access" \
-                              -- $cur) )
-                ;;
-
-            "reset")
-                COMPREPLY=( $(compgen \
-                              -W "$(find /etc/nginx/sites-available/ -type f -printf "%P " 2> /dev/null) --nginx --php --fpm --mysql --wp --access --slow-log-db" \
-                              -- $cur) )
-                ;;
-
-            "disable")
-                COMPREPLY=( $(compgen \
-                              -W "$(command find /etc/nginx/sites-enabled/ -type l -printf "%P " 2> /dev/null)" \
-                              -- $cur) )
-                ;;
-
-            *)
-                ;;
-        esac
-
-        if [ ""${COMP_WORDS[1]}"" == "debug" ] && ([ "$prev" != "--start" ] && [ "$prev" != "--nginx" ] && [ "$prev" != "--php" ] && [ "$prev" != "--php73" ] && [ "$prev" != "--fpm" ] && [ "$prev" != "--fpm7" ] && [ "$prev" != "--mysql" ] && [ "$prev" != "-i" ] && [ "$prev" != "--interactive" ] && [ "$prev" != "--import-slow-log" ] && [ "$prev" != "--stop" ]); then
-            retlist="--all --wp --rewrite -i --all=off --wp=off --rewrite=off"
-            ret="${retlist[@]/$prev}"
-            COMPREPLY=( $(compgen \
-                          -W "$(echo $ret)" \
-                          -- $cur) )
-        fi
-
-        #if [ "${COMP_WORDS[1]}" == "log" ] && ([ "$prev" != "--access" ] || [ "$prev" != "--nginx" ] || [ "$prev" != "--php" ] || [ "$prev" != "--fpm" ] || [ "$prev" != "--mysql" ] || [ "$prev" != "-i" ] || ["$prev" != "--interactive" ] || ["$prev" != "--stop" ]); then
-        #        retlist="--all --wp --rewrite -i --all=off --wp=off --rewrite=off"
-        #        ret="${retlist[@]/$prev}"
-        #        COMPREPLY=( $(compgen \
-        #                      -W "$(echo $ret)" \
-        #                      -- $cur) )
-        #fi
-
-
-    elif [ "$COMP_CWORD" -eq 4 ]; then
-        case "$mprev" in
-            # HANDLE EVERYTHING AFTER THE THIRD LEVEL NAMESPACE
-
-            "create")
-                COMPREPLY=( $(compgen \
-                                    -W "--user --pass --email --html --php --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --wp  --wpsubdir --wpsubdomain --wpfc --wpsc --proxy= --alias --subsiteof --wpredis --wprocket --wpce -le --letsencrypt  --letsencrypt=wildcard -le=wildcard --dns --dns=dns_cf --dns=dns_dgon" \
-                                 -- $cur) )
-                ;;
-
-            "update")
-                COMPREPLY=( $(compgen \
-                                    -W "--password --php --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --wp --wpsubdir --wpsubdomain --wpfc --wpsc --wpredis --wprocket --wpce --alias --subsiteof -le -le=off --letsencrypt --letsencrypt=off --letsencrypt=clean -le=wildcard -le=clean --dns --dns=dns_cf --dns=dns_dgon --ngxblocker --ngxblocker=off" \
-                                 -- $cur) )
-                ;;
-            "delete")
-                COMPREPLY=( $(compgen \
-                                    -W "--db --files --all --no-prompt --force -f" \
-                                 -- $cur) )
-                ;;
-            "show")
-                COMPREPLY=( $(compgen \
-                              -W "--wp --nginx --php --fpm --mysql  --access" \
-                              -- $cur) )
-                ;;
-
-            "gzip")
-                COMPREPLY=( $(compgen \
-                              -W "--wp --nginx --php --fpm --mysql  --access" \
-                              -- $cur) )
-                ;;
-
-            "mail")
-                COMPREPLY=( $(compgen \
-                              -W "--wp --nginx --php --fpm --mysql --access --to=" \
-                              -- $cur) )
-                ;;
-
-            "reset")
-                COMPREPLY=( $(compgen \
-                              -W "--wp --nginx --php --fpm --mysql --wp --access --slow-log-db" \
-                              -- $cur) )
-                ;;
-            edit)
-                COMPREPLY=( $(compgen \
-
-                              -- $cur) )
-                ;;
-            *)
-                ;;
-        esac
-
+_wo_list_sites_available() {
+    if [ -d /etc/nginx/sites-available ]; then
+        command find /etc/nginx/sites-available/ -maxdepth 1 -type f \
+            ! -name 'default' ! -name '22222' -printf '%P ' 2>/dev/null
     fi
+}
 
-    case "$prev" in
-        "--wp")
-            if [ "${COMP_WORDS[1]}" != "debug" ]; then
-                if [ "${COMP_WORDS[2]}" == "create" ]; then
-                    retlist="--wp --wpsc --wpfc --user --email --pass --wpredis --wprocket --wpce --letsencrypt -le --letsencrypt=wildcard --dns --dns=dns_cf --dns=dns_dgon --php74 --php80 --php81 --php82 --php83 --php84 --php85"
-                elif [ "${COMP_WORDS[2]}" == "update" ]; then
-                    retlist="--wp --wpfc --wpsc --php74 --php80 --php81 --php82 --php83 --php84 --php85 --wpredis --wprocket --wpce -le --letsencrypt --letsencrypt=wildcard -le=wildcard --dns --dns=dns_cf --dns=dns_dgon"
-                else
-                    retlist=""
-                fi
+_wo_list_sites_enabled() {
+    if [ -d /etc/nginx/sites-enabled ]; then
+        command find /etc/nginx/sites-enabled/ -maxdepth 1 -type l \
+            ! -name 'default' ! -name '22222' -printf '%P ' 2>/dev/null
+    fi
+}
+
+_wo_filter_used() {
+    local candidates="$1"
+    local filtered=""
+    local opt word used base
+
+    for opt in $candidates; do
+        used=0
+        for ((i = 1; i < COMP_CWORD; i++)); do
+            word="${COMP_WORDS[i]}"
+            base="${word%%=*}"
+            if [ "$word" = "$opt" ] || [ "$base" = "$opt" ]; then
+                used=1
+                break
+            fi
+        done
+        if [ "$used" -eq 0 ]; then
+            filtered+="$opt "
+        fi
+    done
+    printf '%s' "$filtered"
+}
+
+_wo_complete_flag_value() {
+    local flag="$1"
+    local val="$2"
+    local prefix="$3"
+    local subcmd="$4"
+    local values=""
+
+    case "$flag" in
+        --profile)
+            values="standard high ultra"
+            ;;
+        --memory-max)
+            values="1024M 2048M 4G 5120M 8G 10G"
+            ;;
+        --opcache-mem)
+            values="128 256 384 512"
+            ;;
+        --cpu-weight)
+            values="100 200 300 500"
+            ;;
+        --max-children)
+            values="20 40 50 80 100"
+            ;;
+        --dns)
+            values="dns_cf dns_dgon dns_aws dns_he dns_linode dns_ovh dns_namecom"
+            ;;
+        -le|--letsencrypt)
+            if [ "$subcmd" = "update" ]; then
+                values="on subdomain wildcard off clean renew"
             else
-                retlist="--wp --wp=off --rewrite --rewrite=off -i --interactive"
+                values="on subdomain wildcard"
             fi
-
-            ret="${retlist[@]/$prev}"
-                COMPREPLY=( $(compgen \
-                              -W "$(echo $ret)" \
-                              -- $cur) )
             ;;
-
-        "--wpsubdir" | "--wpsubdomain")
-            if [ "${COMP_WORDS[1]}" != "debug" ]; then
-                if [ "${COMP_WORDS[2]}" == "create" ]; then
-                    retlist="--wpsc --wpfc --user --email --pass --wpredis --wprocket --wpce  -le -le=wildcard --letsencrypt --letsencrypt=wildcard --php74 --php80 --php81 --php82 --php83 --php84 --php85 --dns --dns=dns_cf --dns=dns_dgon"
-                elif [ "${COMP_WORDS[2]}" == "update" ]; then
-                    retlist="--wpfc --wpsc --php74 --php80 --php81 --php82 --php83 --php84 --php85 --wpredis --wprocket --wpce -le -le=wildcard --letsencrypt --letsencrypt=wildcard --dns --dns=dns_cf --dns=dns_dgon"
-                else
-                    retlist=""
-                fi
-            else
-                retlist="--wp=off --rewrite --rewrite=off -i --interactive"
+        --ngxblocker)
+            if [ "$subcmd" = "update" ]; then
+                values="on off"
             fi
-
-            ret="${retlist[@]/$prev}"
-                COMPREPLY=( $(compgen \
-                              -W "$(echo $ret)" \
-                              -- $cur) )
             ;;
-
-        "--wpredis" | "--wprocket" | "--wpce" | "--wpfc" | "--wpsc" | "--wpsubdir" | "--wpsubdomain" | "--user" | "--pass" | "--email" | "--wp")
-            if [ "${COMP_WORDS[2]}" == "create" ]; then
-                retlist="--user --pass --email --wp  --wpsubdir --wpsubdomain --wpfc --wpsc --wpredis --wprocket --wpce --php74 --php80 --php81 --php82 --php83 --php84 --php85 -le -le=wildcard --letsencrypt --letsencrypt=wildcard --dns --dns=dns_cf --dns=dns_dgon"
-            else
-                retlist=""
-            fi
-
-            ret="${retlist[@]/$prev}"
-                COMPREPLY=( $(compgen \
-                              -W "$(echo $ret)" \
-                              -- $cur) )
+        --subsiteof)
+            values="$(_wo_list_sites_available)"
             ;;
-
-        "--wpredis" | "--wprocket" | "--wpce" | "--wpfc" | "--wpsc")
-            if [ "${COMP_WORDS[2]}" == "update" ]; then
-                retlist="--password --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --wp  --wpsubdir --wpsubdomain -le --letsencrypt --dns --dns=dns_cf --dns=dns_dgon"
-            else
-                retlist=""| "--php82" | "--php83 --php84 --php85"
-            fi
-
-            ret="${retlist[@]/$prev}"
-                COMPREPLY=( $(compgen \
-                              -W "$(echo $ret)" \
-                              -- $cur) )
-            ;;
-
-        "--web" | "--admin" | "--nginx" | "--php" | "--php74" | "--php80" | "--php81" | "--php82" | "--php83" | "--php84" | "--php85" | "--mysql" | "--wpcli" | "--phpmyadmin" | "--adminer" | "--utils" | "--fail2ban" | "--ufw" | "--redis" | "--phpredisadmin" | "--netdata" | "--sendmail" | "--composer" | "--proftpd" | "--cheat" | "--nanorc" | "--clamav" | "--dashboard")
-            if [[ "${COMP_WORDS[2]}" == "install" || "${COMP_WORDS[2]}" == "purge" || "${COMP_WORDS[2]}" == "remove" ]]; then
-                retlist="--web --admin --security --nginx --php --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --wpcli --phpmyadmin --adminer --utils --redis --fail2ban --ufw --phpredisadmin --netdata --force"
-            elif [[ "${COMP_WORDS[2]}" == "start" || "${COMP_WORDS[2]}" == "reload" || "${COMP_WORDS[2]}" == "restart" || "${COMP_WORDS[2]}" == "stop" ]]; then
-                    retlist="--nginx --php  --php74 --php80 --php81 --php82 --php83 --php84 --php85 --php85 --mysql --redis --netdata --fail2ban --ufw"
-            elif [[ "${COMP_WORDS[1]}" == "debug" ]]; then
-                    retlist="--start --nginx --php --php73 --fpm --fpm7 --mysql -i --interactive -stop --import-slow-log --import-slow-log-interval= -"
-                    if [[ $prev == '--mysql' ]]; then
-                        retlist="--start --nginx --php --php73 --fpm --fpm7 --mysql -i --interactive --stop --import-slow-log"
-                    fi
-            elif [[ "${COMP_WORDS[1]}" == "log" ]]; then
-                    if [ "${COMP_WORDS[2]}" == "show" ]; then
-                        retlist="--access --nginx --php --mysql --fpm --wp"
-
-                    elif [ "${COMP_WORDS[2]}" == "reset" ]; then
-                        retlist="--access --nginx --php --mysql --fpm --wp --slow-log-db"
-
-                    elif [ "${COMP_WORDS[2]}" == "mail" ]; then
-                        retlist="--access --nginx --php --mysql --fpm --wp --to="
-
-                    fi
-            fi
-            ret="${retlist[@]/$prev}"
-            COMPREPLY=( $(compgen \
-                        -W "$(echo $ret)" \
-                        -- $cur) )
-            ;;
-
-        "--db" | "--files" | "--force")
-            retlist="--db --files --all --force"
-            ret="${retlist[@]/$prev}"
-            COMPREPLY=( $(compgen \
-                          -W "$(echo $ret)" \
-                          -- $cur) )
-            ;;
-
-        "--all")
-          if [ "${COMP_WORDS[1]}" == "clean" ]; then
-                  retlist="--opcache --fastcgi --redis"
-          elif [ "${COMP_WORDS[2]}" == "delete" ]; then
-              retlist="--db --files --force"
-          elif [ "${COMP_WORDS[2]}" == "update" ]; then
-            retlist="--password --php --mysql --wp --wpsubdir --wpsubdomain --wpfc --wpsc --wpredis --wprocket --wpce -le -le=off -le=wildcard --letsencrypt --letsencrypt=off "
-          else
-            retlist=""
-          fi
-          ret="${retlist[@]/$prev}"
-              COMPREPLY=( $(compgen \
-                            -W "$(echo $ret)" \
-                            -- $cur) )
-          ;;
-
-        "--opcache" | "--fastcgi" | "--all" | "--redis")
-            retlist="--opcache --fastcgi --redis --all"
-            ret="${retlist[@]/$prev}"
-            COMPREPLY=( $(compgen \
-                          -W "$(echo $ret)" \
-                          -- $cur) )
-            ;;
-        "--auth" | "--port" | "--ip" | "--ssh" | "--sshport")
-            retlist="--auth --port --ip --ssh --sshport"
-            ret="${retlist[@]/$prev}"
-            COMPREPLY=( $(compgen \
-                          -W "$(echo $ret)" \
-                          -- $cur) )
-            ;;
-        "--access" | "--fpm" | "--slow-log-db")
-            if [[ "${COMP_WORDS[1]}" == "log" ]]; then
-                    if [ "${COMP_WORDS[2]}" == "show" ]; then
-                        retlist="--access --nginx --php --mysql --fpm --wp"
-
-                    elif [ "${COMP_WORDS[2]}" == "reset" ]; then
-                        retlist="--access --nginx --php --mysql --fpm --wp --slow-log-db"
-
-
-                    elif [ "${COMP_WORDS[2]}" == "mail" ]; then
-                        retlist="--access --nginx --php --mysql --fpm --wp --to="
-
-                    fi
-            fi
-            ret="${retlist[@]/$prev}"
-            COMPREPLY=( $(compgen \
-                          -W "$(echo $ret)" \
-                          -- $cur) )
+        --branch)
+            values="main master"
             ;;
         *)
+            return 1
             ;;
-        esac
-        case "$mprev" in
-            "--user" | "--email" | "--pass")
-                if [ "${COMP_WORDS[2]}" == "create" ]; then
-                    retlist="--user --pass --email --html --php --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --wp  --wpsubdir --wpsubdomain --wpfc --wpsc --wpredis --wprocket --wpce -le -le=wildcard --letsencrypt --letsencrypt=wildcard --dns --dns=dns_cf --dns=dns_dgon"
-                fi
-                ret="${retlist[@]/$prev}"
+    esac
+
+    if [ -n "$values" ]; then
+        if [ -n "$prefix" ]; then
+            COMPREPLY=( $(compgen -P "$prefix" -W "$values" -- "$val") )
+        else
+            COMPREPLY=( $(compgen -W "$values" -- "$val") )
+        fi
+        return 0
+    fi
+    return 1
+}
+
+_wo_complete() {
+    local cur prev mprev cmd subcmd candidates
+
+    COMPREPLY=()
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev=""
+    mprev=""
+    cmd=""
+    subcmd=""
+
+    [ "$COMP_CWORD" -ge 1 ] && prev="${COMP_WORDS[COMP_CWORD-1]}"
+    [ "$COMP_CWORD" -ge 2 ] && mprev="${COMP_WORDS[COMP_CWORD-2]}"
+    [ "${#COMP_WORDS[@]}" -ge 2 ] && cmd="${COMP_WORDS[1]}"
+    [ "${#COMP_WORDS[@]}" -ge 3 ] && subcmd="${COMP_WORDS[2]}"
+
+    # Level 1: top-level commands
+    if [ "$COMP_CWORD" -eq 1 ]; then
+        COMPREPLY=( $(compgen \
+            -W "stack site debug clean secure import-slow-log log update sync info maintenance --version --help --quiet --debug" \
+            -- "$cur") )
+        return 0
+    fi
+
+    # Handle --flag=value completion (both when '=' splits COMP_WORDS and when it doesn't)
+    if [ "$prev" = "=" ] && [ -n "$mprev" ]; then
+        if _wo_complete_flag_value "$mprev" "$cur" "" "$subcmd"; then
+            return 0
+        fi
+    elif [[ "$cur" == *=* ]]; then
+        local eq_flag="${cur%%=*}"
+        local eq_val="${cur#*=}"
+        if _wo_complete_flag_value "$eq_flag" "$eq_val" "${eq_flag}=" "$subcmd"; then
+            return 0
+        fi
+    fi
+
+    # Handle space-separated value completion (--profile <TAB>, --dns <TAB>, etc.)
+    case "$prev" in
+        --profile|--memory-max|--opcache-mem|--cpu-weight|--max-children|--dns|--subsiteof|--branch)
+            if _wo_complete_flag_value "$prev" "$cur" "" "$subcmd"; then
+                return 0
+            fi
+            ;;
+        --user|--email|--pass|--alias|--dnsalias|--proxy|--to)
+            # Free-form user input; do not suggest unrelated flags
+            return 0
+            ;;
+    esac
+
+    # Level 2+: dispatch by top-level command
+    case "$cmd" in
+        site)
+            if [ "$COMP_CWORD" -eq 2 ]; then
                 COMPREPLY=( $(compgen \
-                              -W "$(echo $ret)" \
-                              -- $cur) )
-                ;;
-        esac
+                    -W "cd create delete disable edit enable info list log show update" \
+                    -- "$cur") )
+                return 0
+            fi
+
+            case "$subcmd" in
+                create)
+                    if [ "$COMP_CWORD" -eq 3 ]; then
+                        return 0
+                    fi
+                    candidates="--html --php --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --wp --wpsubdir --wpsubdomain --wpfc --wpsc --wpredis --wprocket --wpce --profile --max-children --memory-max --opcache-mem --cpu-weight --user --email --pass --alias --subsiteof --proxy --vhostonly -le --letsencrypt --force --dns --dnsalias --hsts --ngxblocker"
+                    COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+                    ;;
+                update)
+                    if [ "$COMP_CWORD" -eq 3 ]; then
+                        COMPREPLY=( $(compgen -W "$(_wo_list_sites_available) --all" -- "$cur") )
+                        return 0
+                    fi
+                    candidates="--password --html --php --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --wp --wpsubdir --wpsubdomain --wpfc --wpsc --wpredis --wprocket --wpce --profile --max-children --memory-max --opcache-mem --cpu-weight --alias --subsiteof --proxy --all -le --letsencrypt --force --dns --dnsalias --hsts --ngxblocker"
+                    COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+                    ;;
+                delete)
+                    if [ "$COMP_CWORD" -eq 3 ]; then
+                        COMPREPLY=( $(compgen -W "$(_wo_list_sites_available)" -- "$cur") )
+                        return 0
+                    fi
+                    candidates="--db --files --all --no-prompt --force -f"
+                    COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+                    ;;
+                list)
+                    candidates="--enabled --disabled"
+                    COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+                    ;;
+                disable)
+                    if [ "$COMP_CWORD" -eq 3 ]; then
+                        COMPREPLY=( $(compgen -W "$(_wo_list_sites_enabled)" -- "$cur") )
+                    fi
+                    ;;
+                edit|enable|info|log|show|cd)
+                    if [ "$COMP_CWORD" -eq 3 ]; then
+                        COMPREPLY=( $(compgen -W "$(_wo_list_sites_available)" -- "$cur") )
+                    fi
+                    ;;
+            esac
+            ;;
+
+        stack)
+            if [ "$COMP_CWORD" -eq 2 ]; then
+                COMPREPLY=( $(compgen \
+                    -W "install upgrade migrate purge reload remove restart start status stop" \
+                    -- "$cur") )
+                return 0
+            fi
+
+            case "$subcmd" in
+                install|purge|remove)
+                    candidates="--web --admin --security --nginx --php --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --mariadb --wpcli --phpmyadmin --adminer --utils --redis --phpredisadmin --composer --netdata --fail2ban --ufw --dashboard --proftpd --clamav --sendmail --ngxblocker --mysqlclient --mysqltuner --extplorer --nanorc --cheat --brotli --all --force"
+                    COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+                    ;;
+                upgrade)
+                    candidates="--web --admin --security --nginx --php --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --mariadb --wpcli --redis --netdata --fail2ban --dashboard --composer --mysqltuner --phpmyadmin --adminer --ngxblocker --all --no-prompt --force"
+                    COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+                    ;;
+                migrate)
+                    candidates="--mariadb --nginx --force --ci"
+                    COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+                    ;;
+                start|stop|reload|restart|status)
+                    candidates="--nginx --php --php74 --php80 --php81 --php82 --php83 --php84 --php85 --mysql --redis --fail2ban --ufw --netdata --proftpd"
+                    COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+                    ;;
+            esac
+            ;;
+
+        clean)
+            candidates="--opcache --fastcgi --redis --all $(_wo_list_sites_available)"
+            COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+            ;;
+
+        info)
+            candidates="--nginx --php --mysql"
+            COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+            ;;
+
+        log)
+            if [ "$COMP_CWORD" -eq 2 ]; then
+                COMPREPLY=( $(compgen -W "show reset gzip mail" -- "$cur") )
+                return 0
+            fi
+            case "$subcmd" in
+                show|gzip)
+                    candidates="$(_wo_list_sites_available) --all --nginx --php --fpm --mysql --wp --access"
+                    ;;
+                reset)
+                    candidates="$(_wo_list_sites_available) --all --nginx --php --fpm --mysql --wp --access --slow-log-db"
+                    ;;
+                mail)
+                    candidates="$(_wo_list_sites_available) --all --nginx --php --fpm --mysql --wp --access --to"
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+            ;;
+
+        update)
+            candidates="--force --beta --mainline --branch --travis"
+            COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+            ;;
+
+        secure)
+            candidates="--auth --port --ip --ssh --sshport --allowpassword --force"
+            COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+            ;;
+
+        debug)
+            candidates="$(_wo_list_sites_enabled) --start --stop --nginx --php --fpm --mysql --wp --rewrite --all -i --interactive --import-slow-log --import-slow-log-interval"
+            COMPREPLY=( $(compgen -W "$(_wo_filter_used "$candidates")" -- "$cur") )
+            ;;
+    esac
 
     return 0
-
 } &&
 complete -F _wo_complete wo

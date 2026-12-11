@@ -4,6 +4,7 @@ import json
 import os
 import random
 import re
+import secrets
 import shutil
 import string
 import subprocess
@@ -278,26 +279,55 @@ def setupdatabase(self, data):
     return (data)
 
 
+FORBIDDEN_WP_USER_TOKENS = (
+    'admin', 'administrador', 'administrator', 'root', 'wordpress', 'wp'
+)
+
+
+def generate_random_wp_user(site_name='', length=12):
+    """Generate a cryptographically random WordPress login username.
+
+    Always starts with a lowercase ASCII letter, uses only lowercase
+    alphanumerics, and avoids predictable/forbidden tokens as well as
+    segments derived from the site domain name.
+    """
+    if length < 8:
+        length = 8
+
+    forbidden = list(FORBIDDEN_WP_USER_TOKENS)
+    if site_name:
+        for token in re.split(r'[^a-z0-9]+', site_name.lower()):
+            if len(token) >= 3:
+                forbidden.append(token)
+
+    alphabet = string.ascii_lowercase + string.digits
+    for _ in range(100):
+        candidate = secrets.choice(string.ascii_lowercase) + ''.join(
+            secrets.choice(alphabet) for _ in range(length - 1)
+        )
+        if not any(bad in candidate for bad in forbidden):
+            return candidate
+    return secrets.choice(string.ascii_lowercase) + ''.join(
+        secrets.choice(alphabet) for _ in range(length - 1)
+    )
+
+
 def setupwordpress(self, data, vhostonly=False):
     wo_domain_name = data['site_name']
     wo_site_webroot = data['webroot']
     if self.app.config.has_section('wordpress'):
         prompt_wpprefix = self.app.config.get('wordpress', 'prefix')
-        wo_wp_user = self.app.config.get('wordpress', 'user')
         wo_wp_pass = self.app.config.get('wordpress', 'password')
         wo_wp_email = self.app.config.get('wordpress', 'email')
     else:
         prompt_wpprefix = False
-        wo_wp_user = ''
         wo_wp_pass = ''
         wo_wp_email = ''
-    # Random characters
-    wo_random_pass = (''.join(random.sample(string.ascii_uppercase +
-                                            string.ascii_lowercase +
-                                            string.digits, 24)))
+    # Cryptographically secure random password
+    pass_alphabet = string.ascii_uppercase + string.ascii_lowercase + string.digits
+    wo_random_pass = ''.join(secrets.choice(pass_alphabet) for _ in range(24))
     wo_wp_prefix = ''
-    # wo_wp_user = ''
-    # wo_wp_pass = ''
+    wo_wp_user = ''
 
     if 'wp-user' in data.keys() and data['wp-user']:
         wo_wp_user = data['wp-user']
@@ -433,15 +463,7 @@ def setupwordpress(self, data, vhostonly=False):
         raise SiteError("Unable to move wp-config.php")
 
     if not wo_wp_user:
-        wo_wp_user = WOVar.wo_user
-        while not wo_wp_user:
-            Log.warn(self, "Username can have only alphanumeric"
-                     "characters, spaces, underscores, hyphens,"
-                     "periods and the @ symbol.")
-            try:
-                wo_wp_user = input('Enter WordPress username: ')
-            except EOFError:
-                raise SiteError("input WordPress username failed")
+        wo_wp_user = generate_random_wp_user(wo_domain_name)
     if not wo_wp_pass:
         wo_wp_pass = wo_random_pass
 

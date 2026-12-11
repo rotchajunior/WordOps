@@ -112,9 +112,9 @@ bash -l
 # Install the core web stack (example with PHP 8.3, 8.4, 8.5, Nginx, MariaDB, Redis, WP-CLI)
 sudo wo stack install --nginx --php83 --php84 --php85 --mysql --wpcli --redis
 
-# Create an isolated WordPress site with FastCGI cache, Let's Encrypt SSL, and a random admin username
-# (avoid predictable usernames such as admin, administrador, or the site domain)
-sudo wo site create example.com --wp --wpfc --php84 --user=x9k4m2p7q8v1 --email=ops@example.com -le
+# Create an isolated WordPress site with FastCGI cache and Let's Encrypt SSL
+# (a cryptographically random WordPress username is generated automatically unless --user is passed)
+sudo wo site create example.com --wp --wpfc --php84 -le
 
 # Create a pure static HTML site (no PHP-FPM service spawned)
 sudo wo site create static.example.com --html -le

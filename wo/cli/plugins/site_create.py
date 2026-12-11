@@ -91,7 +91,8 @@ class WOSiteCreateController(CementBaseController):
                 dict(help="enable HSTS for site secured with letsencrypt",
                      action='store_true')),
             (['--user'],
-                dict(help="provide user for WordPress site")),
+                dict(help="provide user for WordPress site "
+                     "(random username generated automatically if omitted)")),
             (['--email'],
                 dict(help="provide email address for WordPress site")),
             (['--pass'],
