@@ -13,6 +13,8 @@ from wo.core.domainvalidate import WODomain
 from wo.core.fileutils import WOFileUtils
 from wo.core.git import WOGit
 from wo.core.logging import Log
+from wo.core.phpisolation import (WOPhpIsolation, service_name_for,
+                                  socket_path_for)
 from wo.core.services import WOService
 from wo.core.shellexec import WOShellExec, CommandExecutionError
 from wo.core.sslutils import SSL
@@ -63,7 +65,12 @@ class WOSiteController(CementBaseController):
             Log.error(self, "site {0} does not exist".format(wo_domain))
         if os.path.isfile('/etc/nginx/sites-available/{0}'
                           .format(wo_domain)):
+            siteinfo = getSiteInfo(self, wo_domain)
             Log.info(self, "Enable domain {0:10} \t".format(wo_domain), end='')
+            if (siteinfo and siteinfo.site_user and siteinfo.php_version and
+                    siteinfo.site_type != 'subsite'):
+                svc = service_name_for(wo_domain, siteinfo.php_version)
+                WOService.enable_service(self, svc, now=True)
             WOFileUtils.create_symlink(self,
                                        ['/etc/nginx/sites-available/{0}'
                                         .format(wo_domain),
@@ -118,6 +125,11 @@ class WOSiteController(CementBaseController):
                 if not WOService.reload_service(self, 'nginx'):
                     Log.error(self, "service nginx reload failed. "
                               "check issues with `nginx -t` command")
+                siteinfo = getSiteInfo(self, wo_domain)
+                if (siteinfo and siteinfo.site_user and siteinfo.php_version and
+                        siteinfo.site_type != 'subsite'):
+                    svc = service_name_for(wo_domain, siteinfo.php_version)
+                    WOService.disable_service(self, svc, now=True)
         else:
             Log.error(self, "nginx configuration file does not exist")
 
@@ -155,6 +167,26 @@ class WOSiteController(CementBaseController):
             wo_db_pass = siteinfo.db_password
 
             php_version = siteinfo.php_version
+            site_user = siteinfo.site_user or ''
+            resource_profile = siteinfo.resource_profile or ''
+            php_service = ''
+            php_service_state = ''
+            php_socket = ''
+            memory_max = ''
+            cpu_weight = ''
+            if site_user and php_version and sitetype != 'subsite':
+                php_service = service_name_for(wo_domain, php_version)
+                php_socket = socket_path_for(wo_domain)
+                metrics = WOPhpIsolation.get_service_metrics(self, php_service)
+                php_service_state = metrics.get('ActiveState', 'unknown')
+                mem_max_bytes = metrics.get('MemoryMax', '')
+                if mem_max_bytes.isdigit():
+                    memory_max = '{0}M'.format(int(mem_max_bytes) // (1024 * 1024))
+                else:
+                    memory_max = siteinfo.memory_max or ''
+                cpu_weight = metrics.get('CPUWeight', '') or (
+                    str(siteinfo.cpu_weight) if siteinfo.cpu_weight else ''
+                )
 
             ssl = ("enabled" if siteinfo.is_ssl else "disabled")
             if (ssl == "enabled"):
@@ -173,6 +205,13 @@ class WOSiteController(CementBaseController):
                         accesslog=access_log, errorlog=error_log,
                         dbname=wo_db_name, dbuser=wo_db_user,
                         php_version=php_version,
+                        site_user=site_user,
+                        resource_profile=resource_profile,
+                        php_service=php_service,
+                        php_service_state=php_service_state,
+                        php_socket=php_socket,
+                        memory_max=memory_max,
+                        cpu_weight=cpu_weight,
                         dbpass=wo_db_pass,
                         ssl=ssl, sslprovider=sslprovider, sslexpiry=sslexpiry,
                         ngxblocker=ngxblocker,
@@ -192,7 +231,10 @@ class WOSiteController(CementBaseController):
 
         if not check_domain_exists(self, wo_domain):
             Log.error(self, "site {0} does not exist".format(wo_domain))
-        logfiles = glob.glob(wo_site_webroot + '/logs/*.log')
+        logfiles = (
+            glob.glob(wo_site_webroot + '/logs/*.log')
+            + glob.glob(wo_site_webroot + '/logs/php/*.log')
+        )
         if logfiles:
             logwatch(self, logfiles)
 
@@ -424,6 +466,11 @@ class WOSiteDeleteController(CementBaseController):
 
                 if wo_web_prompt == 'Y' or wo_web_prompt == 'y':
                     mark_webroot_delete_prompt = True
+                    # Stop isolated PHP-FPM service before removing webroot
+                    if (check_site.site_user and check_site.php_version and
+                            wo_site_type != 'subsite'):
+                        svc = service_name_for(wo_domain, check_site.php_version)
+                        WOService.disable_service(self, svc, now=True)
                     Log.info(self, "Deleting Webroot, {0}"
                              .format(wo_site_webroot))
                     deleteWebRoot(self, wo_site_webroot)
@@ -436,18 +483,25 @@ class WOSiteDeleteController(CementBaseController):
 
         if not pargs.force:
             if (mark_webroot_deleted and mark_db_deleted):
-                # TODO Delete nginx conf
+                WOPhpIsolation.remove_site_php(
+                    self, wo_domain,
+                    php_version=check_site.php_version,
+                    site_user=check_site.site_user,
+                    delete_user=(wo_site_type != 'subsite')
+                )
                 removeNginxConf(self, wo_domain)
                 deleteSiteInfo(self, wo_domain)
                 WOAcme.removeconf(self, wo_domain)
                 Log.info(self, "Deleted site {0}".format(wo_domain))
-                # else:
-                # Log.error(self, " site {0} does
-                # not exists".format(wo_domain))
         else:
             if (mark_db_delete_prompt or mark_webroot_delete_prompt or
                     (mark_webroot_deleted and mark_db_deleted)):
-                # TODO Delete nginx conf
+                WOPhpIsolation.remove_site_php(
+                    self, wo_domain,
+                    php_version=check_site.php_version,
+                    site_user=check_site.site_user,
+                    delete_user=(wo_site_type != 'subsite')
+                )
                 removeNginxConf(self, wo_domain)
                 deleteSiteInfo(self, wo_domain)
                 # To improve

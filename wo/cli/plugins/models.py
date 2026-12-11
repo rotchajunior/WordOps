@@ -31,12 +31,20 @@ class SiteDB(Base):
     db_host = Column(String)
     is_hhvm = Column(Boolean, unique=False, default=False)
     php_version = Column(String)
+    site_user = Column(String)
+    resource_profile = Column(String, default='standard')
+    max_children = Column(Integer)
+    memory_max = Column(String)
+    opcache_mem = Column(Integer)
+    cpu_weight = Column(Integer)
 
     def __init__(self, sitename=None, site_type=None, cache_type=None,
                  site_path=None, site_enabled=None,
                  is_ssl=None, storage_fs=None, storage_db=None, db_name=None,
                  db_user=None, db_password=None, db_host='localhost',
-                 hhvm=None, php_version=None):
+                 hhvm=None, php_version=None, site_user=None,
+                 resource_profile='standard', max_children=None,
+                 memory_max=None, opcache_mem=None, cpu_weight=None):
         self.sitename = sitename
         self.site_type = site_type
         self.cache_type = cache_type
@@ -51,6 +59,12 @@ class SiteDB(Base):
         self.db_host = db_host
         self.is_hhvm = hhvm
         self.php_version = php_version
+        self.site_user = site_user
+        self.resource_profile = resource_profile
+        self.max_children = max_children
+        self.memory_max = memory_max
+        self.opcache_mem = opcache_mem
+        self.cpu_weight = cpu_weight
     # def __repr__(self):
     #     return '<Site %r>' % (self.site_type)
     #

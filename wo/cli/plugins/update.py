@@ -46,10 +46,12 @@ class WOUpdateController(CementBaseController):
         filename = "woupdate" + time.strftime("%Y%m%d-%H%M%S")
 
         install_args = ""
-        wo_branch = "master"
+        wo_repo = getattr(WOVar, 'wo_github_repo', 'rotchajunior/WordOps')
+        wo_branch = getattr(WOVar, 'wo_default_branch', 'main')
+        wo_latest = None
         if pargs.mainline or pargs.beta:
-            wo_branch = "mainline"
-            install_args = install_args + "--mainline "
+            wo_branch = "main"
+            install_args = install_args + "-b main "
         elif pargs.branch:
             wo_branch = pargs.branch
             install_args = install_args + "-b {0} ".format(wo_branch)
@@ -57,15 +59,15 @@ class WOUpdateController(CementBaseController):
             install_args = install_args + "--force "
         if pargs.travis:
             install_args = install_args + "--travis "
-            wo_branch = "updating-configuration"
+            wo_branch = "main"
 
         # check if WordOps already up-to-date
         if ((not pargs.force) and (not pargs.travis) and
             (not pargs.mainline) and (not pargs.beta) and
                 (not pargs.branch)):
             wo_current = ("v{0}".format(WOVar.wo_version))
-            wo_latest = WODownload.latest_release(self, "WordOps/WordOps")
-            if wo_current == wo_latest:
+            wo_latest = WODownload.latest_release(self, wo_repo)
+            if wo_latest and wo_current == wo_latest:
                 Log.info(
                     self, "WordOps {0} is already installed"
                     .format(wo_latest))
@@ -73,10 +75,15 @@ class WOUpdateController(CementBaseController):
 
         # prompt user before starting upgrade
         if not pargs.force:
-            Log.info(
-                self, "WordOps changelog available on "
-                "https://github.com/WordOps/WordOps/releases/tag/{0}"
-                .format(wo_latest))
+            if wo_latest:
+                Log.info(
+                    self, "WordOps changelog available on "
+                    "https://github.com/{0}/releases/tag/{1}"
+                    .format(wo_repo, wo_latest))
+            else:
+                Log.info(
+                    self, "Updating WordOps from https://github.com/{0} "
+                    "(branch: {1})".format(wo_repo, wo_branch))
             start_upgrade = input("Do you want to continue:[y/N]")
             if start_upgrade not in ("Y", "y"):
                 Log.error(self, "Not starting WordOps update")
@@ -85,8 +92,8 @@ class WOUpdateController(CementBaseController):
         if not os.path.isdir('/var/lib/wo/tmp'):
             os.makedirs('/var/lib/wo/tmp')
         WODownload.download(self, [["https://raw.githubusercontent.com/"
-                                    "WordOps/WordOps/{0}/install"
-                                    .format(wo_branch),
+                                    "{0}/{1}/install"
+                                    .format(wo_repo, wo_branch),
                                     "/var/lib/wo/tmp/{0}".format(filename),
                                     "update script"]])
 

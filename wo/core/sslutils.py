@@ -75,35 +75,44 @@ class SSL:
             "\"Not After\" | cut -c 25-)\" "
             .format(check_domain))
 
-    def siteurlhttps(self, domain):
+    def siteurlhttps(self, domain, site_user=None, php_version=None):
+        from wo.core.wpcli import WOWp
+        from wo.core.phpisolation import generate_site_user
         wo_site_webroot = ('/var/www/{0}'.format(domain))
+        if not site_user:
+            try:
+                from wo.cli.plugins.sitedb import getSiteInfo
+                info = getSiteInfo(self, domain)
+                if info and info.site_user:
+                    site_user = info.site_user
+                if info and info.php_version and not php_version:
+                    php_version = info.php_version
+            except Exception:
+                site_user = generate_site_user(domain)
         WOFileUtils.chdir(
             self, '{0}/htdocs/'.format(wo_site_webroot))
-        if WOShellExec.cmd_exec(
-                self, "{0} --allow-root core is-installed"
-                .format(WOVar.wo_wpcli_path)):
-            wo_siteurl = (
-                WOShellExec.cmd_exec_stdout(
-                    self, "{0} option get siteurl "
-                    .format(WOVar.wo_wpcli_path) +
-                    "--allow-root --quiet"))
+        if WOWp.wpcli(self, "core is-installed", site_user=site_user,
+                      webroot=wo_site_webroot, php_version=php_version):
+            wo_siteurl = WOWp.wpcli_stdout(
+                self, "option get siteurl --quiet", site_user=site_user,
+                webroot=wo_site_webroot, php_version=php_version)
             test_url = re.split(":", wo_siteurl)
             if not (test_url[0] == 'https'):
                 Log.wait(self, "Updating site url with https")
                 try:
-                    WOShellExec.cmd_exec(
-                        self, "{0} option update siteurl "
-                        "\'https://{1}\' --allow-root"
-                        .format(WOVar.wo_wpcli_path, domain))
-                    WOShellExec.cmd_exec(
-                        self, "{0} option update home "
-                        "\'https://{1}\' --allow-root"
-                        .format(WOVar.wo_wpcli_path, domain))
-                    WOShellExec.cmd_exec(
-                        self, "{0} search-replace \'http://{1}\'"
-                        "\'https://{1}\' --skip-columns=guid "
-                        "--skip-tables=wp_users --allow-root"
-                        .format(WOVar.wo_wpcli_path, domain))
+                    WOWp.wpcli(
+                        self, "option update siteurl 'https://{0}'"
+                        .format(domain), site_user=site_user,
+                        webroot=wo_site_webroot, php_version=php_version)
+                    WOWp.wpcli(
+                        self, "option update home 'https://{0}'"
+                        .format(domain), site_user=site_user,
+                        webroot=wo_site_webroot, php_version=php_version)
+                    WOWp.wpcli(
+                        self, "search-replace 'http://{0}' 'https://{0}' "
+                        "--skip-columns=guid --skip-tables=wp_users"
+                        .format(domain), site_user=site_user,
+                        webroot=wo_site_webroot, php_version=php_version)
                 except Exception as e:
                     Log.debug(self, str(e))
                     Log.failed(self, "Updating site url with https")

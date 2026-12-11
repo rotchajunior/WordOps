@@ -1,12 +1,15 @@
 """Clean Plugin for WordOps."""
 
 import os
-import requests
 
 from cement.core.controller import CementBaseController, expose
 
+from wo.cli.plugins.sitedb import getSiteInfo
 from wo.core.aptget import WOAptGet
+from wo.core.domainvalidate import WODomain
+from wo.core.fileutils import WOFileUtils
 from wo.core.logging import Log
+from wo.core.phpisolation import WOPhpIsolation, service_name_for
 from wo.core.services import WOService
 from wo.core.shellexec import WOShellExec
 from wo.core.variables import WOVar
@@ -24,16 +27,20 @@ class WOCleanController(CementBaseController):
         description = (
             'Clean NGINX FastCGI cache, Opcache, Redis Cache')
         arguments = [
+            (['site_name'],
+                dict(help='Optional domain name (for --opcache per site)',
+                     nargs='?')),
             (['--all'],
                 dict(help='Clean all cache', action='store_true')),
             (['--fastcgi'],
                 dict(help='Clean FastCGI cache', action='store_true')),
             (['--opcache'],
-                dict(help='Clean OpCache', action='store_true')),
+                dict(help='Clean OpCache (all isolated PHP-FPM instances or a specific site)',
+                     action='store_true')),
             (['--redis'],
                 dict(help='Clean Redis Cache', action='store_true')),
         ]
-        usage = "wo clean [options]"
+        usage = "wo clean [site_name] [options]"
 
     @expose(hide=True)
     def default(self):
@@ -68,32 +75,39 @@ class WOCleanController(CementBaseController):
             Log.info(self, "Cleaning NGINX FastCGI cache")
             WOShellExec.cmd_exec(self, "rm -rf /var/run/nginx-cache/*")
             WOService.restart_service(self, 'nginx')
+            if os.path.isdir("/var/run/nginx-cache"):
+                WOFileUtils.chown(self, "/var/run/nginx-cache",
+                                  WOVar.wo_nginx_user, WOVar.wo_nginx_user)
+                WOFileUtils.chmod(self, "/var/run/nginx-cache", 0o700)
         else:
             Log.error(self, "Unable to clean FastCGI cache", False)
 
     @expose(hide=True)
     def clean_opcache(self):
-        opcache_dir = '/var/www/22222/htdocs/cache/opcache/'
-        if (os.path.exists('/usr/sbin/nginx') and
-                os.path.exists(
-                    '/var/www/22222/htdocs/cache/opcache')):
-            try:
-                Log.info(self, "Cleaning opcache")
-                wo_php_version = list(WOVar.wo_php_versions.keys())
-                for wo_php in wo_php_version:
-                    if os.path.exists('{0}{1}.php'.format(opcache_dir, wo_php)):
-                        requests.get(
-                            "http://127.0.0.1/cache/opcache/{0}.php".format(wo_php))
+        pargs = self.app.pargs
+        site_name = getattr(pargs, 'site_name', None)
+        if site_name:
+            domain = WODomain.validate(self, site_name.strip())
+            info = getSiteInfo(self, domain)
+            if not info or not info.php_version or not info.site_user:
+                Log.error(
+                    self,
+                    "Site {0} does not have an isolated PHP-FPM instance".format(domain),
+                    False,
+                )
+                return
+            svc = service_name_for(domain, info.php_version)
+            if WOService.is_active(self, svc):
+                Log.info(self, "Cleaning OPcache for {0} via graceful reload".format(domain))
+                WOService.reload_service(self, svc)
+            else:
+                Log.info(self, "PHP-FPM service {0} is not active".format(svc))
+            return
 
-            except requests.HTTPError as e:
-                Log.debug(self, "{0}".format(e))
-                Log.debug(self, "Unable hit url, "
-                          " http://127.0.0.1/cache/opcache/"
-                          "phpXX.php,"
-                          " please check you have admin tools installed")
-                Log.debug(self, "please check you have admin tools installed,"
-                          " or install them with `wo stack install --admin`")
-                Log.error(self, "Unable to clean opcache", False)
+        Log.info(self, "Cleaning OPcache across all isolated PHP-FPM instances")
+        reloaded = WOPhpIsolation.reload_all_php_instances(self)
+        if not reloaded:
+            Log.info(self, "No active isolated PHP-FPM instances found")
 
 
 def load(app):

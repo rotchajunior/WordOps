@@ -1,0 +1,52 @@
+; WordOps Isolated PHP.ini for {{site_name}} (profile: {{profile}})
+[PHP]
+engine = On
+short_open_tag = Off
+expose_php = Off
+max_execution_time = 300
+max_input_time = 300
+max_input_vars = 20000
+memory_limit = 512M
+error_reporting = E_ALL & ~E_DEPRECATED
+display_errors = Off
+display_startup_errors = Off
+log_errors = On
+error_log = {{webroot}}/logs/php/php-error.log
+post_max_size = 100M
+upload_max_filesize = 100M
+max_file_uploads = 50
+file_uploads = On
+upload_tmp_dir = {{webroot}}/tmp
+sys_temp_dir = {{webroot}}/tmp
+allow_url_fopen = On
+allow_url_include = Off
+default_socket_timeout = 60
+
+; realpath_cache active because open_basedir is replaced by systemd mount namespaces
+realpath_cache_size = 4096K
+realpath_cache_ttl = 600
+
+[Date]
+date.timezone = {{timezone}}
+
+[Session]
+session.save_handler = files
+session.save_path = {{webroot}}/sessions
+session.use_strict_mode = 1
+session.use_cookies = 1
+session.use_only_cookies = 1
+session.cookie_httponly = 1
+session.gc_probability = 1
+session.gc_divisor = 1000
+session.gc_maxlifetime = 1440
+
+[opcache]
+opcache.enable = 1
+opcache.enable_cli = 0
+opcache.memory_consumption = {{opcache_mem}}
+opcache.interned_strings_buffer = {{opcache_interned}}
+opcache.max_accelerated_files = {{opcache_max_files}}
+opcache.save_comments = 1
+opcache.revalidate_freq = 5
+opcache.validate_timestamps = 1
+opcache.consistency_checks = 0

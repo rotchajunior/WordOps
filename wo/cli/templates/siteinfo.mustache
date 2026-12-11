@@ -3,6 +3,12 @@ Information about {{domain}} ({{domain_type}}):
 
 Nginx configuration	 {{type}} {{enable}}
 {{#php_version}}PHP Version		 {{php_version}}{{/php_version}}
+{{#site_user}}PHP System User		 {{site_user}}{{/site_user}}
+{{#resource_profile}}Resource Profile	 {{resource_profile}}{{/resource_profile}}
+{{#php_service}}PHP-FPM Service		 {{php_service}} ({{php_service_state}}){{/php_service}}
+{{#php_socket}}PHP-FPM Socket		 {{php_socket}}{{/php_socket}}
+{{#memory_max}}MemoryMax (cgroup)	 {{memory_max}}{{/memory_max}}
+{{#cpu_weight}}CPUWeight (cgroup)	 {{cpu_weight}}{{/cpu_weight}}
 
 {{#ssl}}SSL			 {{ssl}}{{/ssl}}{{#sslprovider}}
 SSL PROVIDER		 {{sslprovider}}{{/sslprovider}}{{#sslexpiry}}

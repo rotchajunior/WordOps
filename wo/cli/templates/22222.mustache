@@ -31,20 +31,17 @@ server {
     try_files $uri $uri/ /index.php$is_args$args;
   }
 
-  # Display menu at location /fpm/status/
-  location =  /fpm/status/ {}
-
-  location ~ /fpm/status/(.*) {
-    try_files $uri =404;
+  # Admin backend PHP-FPM status
+  location = /fpm/status/admin {
     include fastcgi_params;
     fastcgi_param  SCRIPT_NAME  /status;
-    fastcgi_pass $1;
+    fastcgi_pass php_woadmin;
   }
 
   location ~ \.php$ {
     try_files $uri =404;
     include fastcgi_params;
-    fastcgi_pass multiphp;
+    fastcgi_pass php_woadmin;
   }
 
      location /netdata {

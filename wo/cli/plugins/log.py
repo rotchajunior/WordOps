@@ -7,6 +7,7 @@ import os
 from cement.core.controller import CementBaseController, expose
 
 from wo.cli.plugins.site_functions import logwatch
+from wo.cli.plugins.sitedb import getSiteInfo
 from wo.core.fileutils import WOFileUtils
 from wo.core.logging import Log
 from wo.core.mysql import WOMysql
@@ -92,10 +93,14 @@ class WOLogShowController(CementBaseController):
             self.msg = self.msg + ["/var/log/nginx/*access.log"]
 
         if self.app.pargs.fpm:
-            #open('/var/log/php/7.2/slow.log', 'a').close()
-            #open('/var/log/php7.2-fpm.log', 'a').close()
-            self.msg = self.msg + ['/var/log/php/*/slow.log',
-                                   '/var/log/php*-fpm.log']
+            if self.app.pargs.site_name:
+                self.msg = self.msg + [
+                    '{0}{1}/logs/php/*.log'.format(
+                        WOVar.wo_webroot, self.app.pargs.site_name
+                    )
+                ]
+            else:
+                self.msg = self.msg + ['/var/www/*/logs/php/*.log']
         if self.app.pargs.mysql:
             # MySQL debug will not work for remote MySQL
             if WOVar.wo_mysql_host == "localhost":
@@ -130,12 +135,17 @@ class WOLogShowController(CementBaseController):
                             open("{0}/htdocs/wp-content/debug.log"
                                  .format(webroot),
                                  encoding='utf-8', mode='a').close()
-                            WOShellExec.cmd_exec(self, "chown {1}: {0}/htdocs/"
-                                                 "wp-content/debug.log"
-                                                 "".format(webroot,
-                                                           WOVar
-                                                           .wo_php_user)
-                                                 )
+                            site_info = getSiteInfo(self, self.app.pargs.site_name)
+                            owner = (
+                                site_info.site_user
+                                if site_info and site_info.site_user
+                                else WOVar.wo_nginx_user
+                            )
+                            WOShellExec.cmd_exec(
+                                self,
+                                "chown {1}:{2} {0}/htdocs/wp-content/debug.log"
+                                .format(webroot, owner, WOVar.wo_nginx_user)
+                            )
                     # create symbolic link for debug log
                     WOFileUtils.create_symlink(self, ["{0}/htdocs/wp-content/"
                                                       "debug.log"
@@ -231,10 +241,14 @@ class WOLogResetController(CementBaseController):
             self.msg = self.msg + ["/var/log/nginx/*access.log"]
 
         if self.app.pargs.fpm:
-            #open('/var/log/php/7.2/slow.log', 'a').close()
-            #open('/var/log/php7.2-fpm.log', 'a').close()
-            self.msg = self.msg + ['/var/log/php/*/slow.log',
-                                   '/var/log/php*-fpm.log']
+            if self.app.pargs.site_name:
+                self.msg = self.msg + [
+                    '{0}{1}/logs/php/*.log'.format(
+                        WOVar.wo_webroot, self.app.pargs.site_name
+                    )
+                ]
+            else:
+                self.msg = self.msg + ['/var/www/*/logs/php/*.log']
         if self.app.pargs.mysql:
             # MySQL debug will not work for remote MySQL
             if WOVar.wo_mysql_host == "localhost":
@@ -269,12 +283,17 @@ class WOLogResetController(CementBaseController):
                             open("{0}/htdocs/wp-content/debug.log"
                                  .format(webroot),
                                  encoding='utf-8', mode='a').close()
-                            WOShellExec.cmd_exec(self, "chown {1}: {0}/htdocs/"
-                                                 "wp-content/debug.log"
-                                                 "".format(webroot,
-                                                           WOVar
-                                                           .wo_php_user)
-                                                 )
+                            site_info = getSiteInfo(self, self.app.pargs.site_name)
+                            owner = (
+                                site_info.site_user
+                                if site_info and site_info.site_user
+                                else WOVar.wo_nginx_user
+                            )
+                            WOShellExec.cmd_exec(
+                                self,
+                                "chown {1}:{2} {0}/htdocs/wp-content/debug.log"
+                                .format(webroot, owner, WOVar.wo_nginx_user)
+                            )
                     # create symbolic link for debug log
                     WOFileUtils.create_symlink(self, ["{0}/htdocs/wp-content/"
                                                       "debug.log"
@@ -359,10 +378,14 @@ class WOLogGzipController(CementBaseController):
             self.msg = self.msg + ["/var/log/nginx/*access.log"]
 
         if self.app.pargs.fpm:
-            #open('/var/log/php/7.2/slow.log', 'a').close()
-            #open('/var/log/php7.2-fpm.log', 'a').close()
-            self.msg = self.msg + ['/var/log/php/*/slow.log',
-                                   '/var/log/php*-fpm.log']
+            if self.app.pargs.site_name:
+                self.msg = self.msg + [
+                    '{0}{1}/logs/php/*.log'.format(
+                        WOVar.wo_webroot, self.app.pargs.site_name
+                    )
+                ]
+            else:
+                self.msg = self.msg + ['/var/www/*/logs/php/*.log']
         if self.app.pargs.mysql:
             # MySQL debug will not work for remote MySQL
             if WOVar.wo_mysql_host == "localhost":
@@ -398,12 +421,17 @@ class WOLogGzipController(CementBaseController):
                             open("{0}/htdocs/wp-content/debug.log"
                                  .format(webroot),
                                  encoding='utf-8', mode='a').close()
-                            WOShellExec.cmd_exec(self, "chown {1}: {0}/htdocs/"
-                                                 "wp-content/debug.log"
-                                                 "".format(webroot,
-                                                           WOVar
-                                                           .wo_php_user)
-                                                 )
+                            site_info = getSiteInfo(self, self.app.pargs.site_name)
+                            owner = (
+                                site_info.site_user
+                                if site_info and site_info.site_user
+                                else WOVar.wo_nginx_user
+                            )
+                            WOShellExec.cmd_exec(
+                                self,
+                                "chown {1}:{2} {0}/htdocs/wp-content/debug.log"
+                                .format(webroot, owner, WOVar.wo_nginx_user)
+                            )
                     # create symbolic link for debug log
                     WOFileUtils.create_symlink(self, ["{0}/htdocs/wp-content/"
                                                       "debug.log"
@@ -497,10 +525,14 @@ class WOLogMailController(CementBaseController):
             self.msg = self.msg + ["/var/log/nginx/*access.log"]
 
         if self.app.pargs.fpm:
-            #open('/var/log/php/7.2/slow.log', 'a').close()
-            #open('/var/log/php7.2-fpm.log', 'a').close()
-            self.msg = self.msg + ['/var/log/php/*/slow.log',
-                                   '/var/log/php*-fpm.log']
+            if self.app.pargs.site_name:
+                self.msg = self.msg + [
+                    '{0}{1}/logs/php/*.log'.format(
+                        WOVar.wo_webroot, self.app.pargs.site_name
+                    )
+                ]
+            else:
+                self.msg = self.msg + ['/var/www/*/logs/php/*.log']
         if self.app.pargs.mysql:
             # MySQL debug will not work for remote MySQL
             if WOVar.wo_mysql_host == "localhost":
@@ -535,12 +567,17 @@ class WOLogMailController(CementBaseController):
                             open("{0}/htdocs/wp-content/debug.log"
                                  .format(webroot),
                                  encoding='utf-8', mode='a').close()
-                            WOShellExec.cmd_exec(self, "chown {1}: {0}/htdocs/"
-                                                 "wp-content/debug.log"
-                                                 "".format(webroot,
-                                                           WOVar
-                                                           .wo_php_user)
-                                                 )
+                            site_info = getSiteInfo(self, self.app.pargs.site_name)
+                            owner = (
+                                site_info.site_user
+                                if site_info and site_info.site_user
+                                else WOVar.wo_nginx_user
+                            )
+                            WOShellExec.cmd_exec(
+                                self,
+                                "chown {1}:{2} {0}/htdocs/wp-content/debug.log"
+                                .format(webroot, owner, WOVar.wo_nginx_user)
+                            )
                     # create symbolic link for debug log
                     WOFileUtils.create_symlink(self, ["{0}/htdocs/wp-content/"
                                                       "debug.log"

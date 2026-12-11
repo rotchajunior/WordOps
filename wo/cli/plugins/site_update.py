@@ -18,6 +18,8 @@ from wo.core.domainvalidate import WODomain
 from wo.core.fileutils import WOFileUtils
 from wo.core.git import WOGit
 from wo.core.logging import Log
+from wo.core.phpisolation import (PROFILES, WOPhpIsolation,
+                                  generate_site_user, resolve_profile_config)
 from wo.core.services import WOService
 from wo.core.sslutils import SSL
 from wo.core.variables import WOVar
@@ -97,6 +99,22 @@ class WOSiteUpdateController(CementBaseController):
                 dict(help="update to proxy site", nargs='+')),
             (['--all'],
                 dict(help="update all sites", action='store_true')),
+            (['--profile'],
+                dict(help="update PHP-FPM isolation resource profile",
+                     choices=tuple(sorted(PROFILES.keys())),
+                     default=None)),
+            (['--max-children'],
+                dict(help="override PHP-FPM pm.max_children",
+                     type=int, default=None, dest='max_children')),
+            (['--memory-max'],
+                dict(help="override cgroups MemoryMax (e.g. 2048M or 4G)",
+                     default=None, dest='memory_max')),
+            (['--opcache-mem'],
+                dict(help="override PHP OPcache memory in MB",
+                     type=int, default=None, dest='opcache_mem')),
+            (['--cpu-weight'],
+                dict(help="override cgroups CPUWeight (1-10000)",
+                     type=int, default=None, dest='cpu_weight')),
         ]
         for php_version, php_number in WOVar.wo_php_versions.items():
             arguments.append(([f'--{php_version}'],
@@ -193,6 +211,70 @@ class WOSiteUpdateController(CementBaseController):
             oldcachetype = check_site.cache_type
             check_ssl = check_site.is_ssl
             check_php_version = check_site.php_version
+            old_php_version = check_site.php_version
+
+        has_resource_update = any(
+            getattr(pargs, attr, None) is not None
+            for attr in ('profile', 'max_children', 'memory_max',
+                         'opcache_mem', 'cpu_weight')
+        )
+        has_type_or_php_update = bool(
+            pargs.html or pargs.php or pargs.php74 or pargs.php80 or
+            pargs.php81 or pargs.php82 or pargs.php83 or
+            pargs.php84 or pargs.php85 or pargs.mysql or pargs.wp or
+            pargs.wpfc or pargs.wpsc or pargs.wprocket or pargs.wpce or
+            pargs.wpredis or pargs.wpsubdir or pargs.wpsubdomain or
+            pargs.proxy or pargs.alias or pargs.subsiteof or
+            pargs.letsencrypt or pargs.hsts or pargs.ngxblocker or
+            pargs.password
+        )
+
+        # Resource-profile / cgroups-only update without touching site type/cache
+        if has_resource_update and not has_type_or_php_update:
+            if not check_site.site_user or not check_site.php_version or oldsitetype == 'subsite':
+                Log.error(
+                    self,
+                    "Site {0} does not have an isolated PHP-FPM instance.".format(wo_domain)
+                )
+            new_profile = pargs.profile or check_site.resource_profile or 'standard'
+            # Reset overrides when switching profile unless explicitly supplied
+            if pargs.profile and pargs.profile != check_site.resource_profile:
+                new_mc = pargs.max_children
+                new_mm = pargs.memory_max
+                new_om = pargs.opcache_mem
+                new_cw = pargs.cpu_weight
+            else:
+                new_mc = pargs.max_children if pargs.max_children is not None else check_site.max_children
+                new_mm = pargs.memory_max if pargs.memory_max is not None else check_site.memory_max
+                new_om = pargs.opcache_mem if pargs.opcache_mem is not None else check_site.opcache_mem
+                new_cw = pargs.cpu_weight if pargs.cpu_weight is not None else check_site.cpu_weight
+            try:
+                resolve_profile_config(
+                    profile=new_profile, max_children=new_mc,
+                    memory_max=new_mm, opcache_mem=new_om, cpu_weight=new_cw
+                )
+                WOPhpIsolation.provision_site_php(
+                    self, wo_domain, wo_site_webroot, check_site.php_version,
+                    site_user=check_site.site_user,
+                    profile=new_profile, max_children=new_mc,
+                    memory_max=new_mm, opcache_mem=new_om, cpu_weight=new_cw,
+                    start=bool(check_site.is_enabled),
+                )
+            except Exception as e:
+                Log.error(self, "Failed to update site resource profile: {0}".format(e))
+            WOService.reload_service(self, 'nginx')
+            updateSiteInfo(
+                self, wo_domain, enabled=bool(check_site.is_enabled),
+                ssl=bool(check_site.is_ssl),
+                resource_profile=new_profile, max_children=new_mc,
+                memory_max=new_mm, opcache_mem=new_om, cpu_weight=new_cw,
+            )
+            Log.info(
+                self,
+                "Successfully updated PHP-FPM resource profile for {0} ({1})"
+                .format(wo_domain, new_profile)
+            )
+            return 0
 
         if ((pargs.password or pargs.hsts or
              pargs.ngxblocker or pargs.letsencrypt == 'renew') and not (
@@ -377,7 +459,10 @@ class WOSiteUpdateController(CementBaseController):
             stype = oldsitetype
             cache = oldcachetype
             if oldsitetype == 'html' or oldsitetype == 'proxy' or oldsitetype == 'alias':
+                stype = 'php'
+                cache = 'basic'
                 data['static'] = False
+                data['basic'] = True
                 data['wp'] = False
                 data['multisite'] = False
                 data['wpsubdir'] = False
@@ -417,6 +502,8 @@ class WOSiteUpdateController(CementBaseController):
             # set the data if oldcachetype is True
             if oldcachetype in data:
                 data[oldcachetype] = True
+            if stype == 'php':
+                data['basic'] = True
 
         for pargs_version in WOVar.wo_php_versions:
             if getattr(pargs, pargs_version):
@@ -536,6 +623,39 @@ class WOSiteUpdateController(CementBaseController):
                 check_php_version = version
                 Log.debug(self, f"check_php_versions set to {version}")
                 break
+
+        if (not data.get('static') and not data.get('proxy') and
+                not data.get('alias') and not data.get('subsite')):
+            if not check_php_version:
+                check_php_version = (
+                    self.app.config.get('php', 'version')
+                    if self.app.config.has_section('php') else '8.4'
+                )
+                for wo_key, ver in WOVar.wo_php_versions.items():
+                    if ver == check_php_version:
+                        data['wo_php'] = wo_key
+                        break
+            target_profile = pargs.profile or check_site.resource_profile or 'standard'
+            target_mc = pargs.max_children if pargs.max_children is not None else check_site.max_children
+            target_mm = pargs.memory_max if pargs.memory_max is not None else check_site.memory_max
+            target_om = pargs.opcache_mem if pargs.opcache_mem is not None else check_site.opcache_mem
+            target_cw = pargs.cpu_weight if pargs.cpu_weight is not None else check_site.cpu_weight
+            try:
+                resolve_profile_config(
+                    profile=target_profile, max_children=target_mc,
+                    memory_max=target_mm, opcache_mem=target_om,
+                    cpu_weight=target_cw
+                )
+            except ValueError as e:
+                Log.error(self, str(e))
+            data['site_user'] = check_site.site_user or generate_site_user(wo_domain)
+            data['php_version'] = check_php_version
+            data['old_php_version'] = old_php_version
+            data['resource_profile'] = target_profile
+            data['max_children'] = target_mc
+            data['memory_max'] = target_mm
+            data['opcache_mem'] = target_om
+            data['cpu_weight'] = target_cw
 
         if not data:
             Log.error(self, "Cannot update {0}, Invalid Options"
@@ -1038,7 +1158,8 @@ class WOSiteUpdateController(CementBaseController):
                   .format(wo_www_domain, stype, cache))
         # Setup Permissions for webroot
         try:
-            setwebrootpermissions(self, data['webroot'])
+            setwebrootpermissions(self, data['webroot'],
+                                  site_user=data.get('site_user'))
         except SiteError as e:
             Log.debug(self, str(e))
             Log.info(self, Log.FAIL + "Update site failed."
@@ -1063,11 +1184,23 @@ class WOSiteUpdateController(CementBaseController):
                            db_password=data['wo_db_pass'],
                            db_host=data['wo_db_host'],
                            ssl=bool(check_site.is_ssl),
-                           php_version=check_php_version)
+                           php_version=check_php_version,
+                           site_user=data.get('site_user'),
+                           resource_profile=data.get('resource_profile'),
+                           max_children=data.get('max_children'),
+                           memory_max=data.get('memory_max'),
+                           opcache_mem=data.get('opcache_mem'),
+                           cpu_weight=data.get('cpu_weight'))
         else:
             updateSiteInfo(self, wo_domain, stype=stype, cache=cache,
                            ssl=bool(check_site.is_ssl),
-                           php_version=check_php_version)
+                           php_version=check_php_version,
+                           site_user=data.get('site_user'),
+                           resource_profile=data.get('resource_profile'),
+                           max_children=data.get('max_children'),
+                           memory_max=data.get('memory_max'),
+                           opcache_mem=data.get('opcache_mem'),
+                           cpu_weight=data.get('cpu_weight'))
         Log.info(self, "Successfully updated site"
                  " http://{0}".format(wo_domain))
         return 0

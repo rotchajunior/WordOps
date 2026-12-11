@@ -15,7 +15,9 @@ class WOVar():
     """Intialization of core variables"""
 
     # WordOps version
-    wo_version = "3.23.1"
+    wo_version = "4.0.0a1"
+    wo_github_repo = "rotchajunior/WordOps"
+    wo_default_branch = "main"
     # WordOps packages versions
     wo_adminer = "4.8.1"
     wo_phpmyadmin = "5.2.0"
@@ -66,8 +68,17 @@ class WOVar():
     # WordOps default live SSL certificates path
     wo_ssl_live = '/etc/letsencrypt/live'
 
-    # PHP user
+    # Nginx / PHP isolation users and paths
+    wo_nginx_user = 'www-data'
     wo_php_user = 'www-data'
+    wo_admin_user = 'wo-admin'
+    wo_sites_group = 'wo-sites'
+    wo_php_run_dir = '/run/php-wo'
+    wo_nginx_upstreams_dir = '/etc/nginx/upstreams'
+
+    # Officially supported & best-effort OS codenames
+    wo_supported_os = ('noble', 'bookworm')
+    wo_best_effort_os = ('jammy', 'bullseye')
 
     # WordOps git configuration management
     config = configparser.ConfigParser()
@@ -160,7 +171,7 @@ class WOVar():
                     "xml", "zip"]
 
         # opcache is bundled in PHP 8.5+
-        if version_number != '8.5':
+        if tuple(int(x) for x in version_number.split('.')) < (8, 5):
             wo_module.append("opcache")
 
         php_modules = ["php{0}-{1}".format(version_number, module) for module in wo_module]

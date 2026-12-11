@@ -11,14 +11,20 @@ from wo.core.logging import Log
 def addNewSite(self, site, stype, cache, path,
                enabled=True, ssl=False, fs='ext4', db='mysql',
                db_name=None, db_user=None, db_password=None,
-               db_host='localhost', hhvm=0, php_version='8.1'):
+               db_host='localhost', hhvm=0, php_version='8.4',
+               site_user=None, resource_profile='standard',
+               max_children=None, memory_max=None,
+               opcache_mem=None, cpu_weight=None):
     """
     Add New Site record information into the wo database.
     """
     try:
         newRec = SiteDB(site, stype, cache, path, enabled, ssl, fs, db,
                         db_name, db_user, db_password, db_host, hhvm,
-                        php_version)
+                        php_version, site_user=site_user,
+                        resource_profile=resource_profile,
+                        max_children=max_children, memory_max=memory_max,
+                        opcache_mem=opcache_mem, cpu_weight=cpu_weight)
         db_session.add(newRec)
         db_session.commit()
     except Exception as e:
@@ -41,7 +47,9 @@ def getSiteInfo(self, site):
 def updateSiteInfo(self, site, stype='', cache='', webroot='',
                    enabled=True, ssl=False, fs='', db='', db_name=None,
                    db_user=None, db_password=None, db_host=None, hhvm=None,
-                   php_version=''):
+                   php_version='', site_user=None, resource_profile=None,
+                   max_children=None, memory_max=None,
+                   opcache_mem=None, cpu_weight=None):
     """updates site record in database"""
     try:
         q = SiteDB.query.filter(SiteDB.sitename == site).first()
@@ -85,6 +93,24 @@ def updateSiteInfo(self, site, stype='', cache='', webroot='',
 
     if php_version and q.php_version != php_version:
         q.php_version = php_version
+
+    if site_user is not None and q.site_user != site_user:
+        q.site_user = site_user
+
+    if resource_profile is not None and q.resource_profile != resource_profile:
+        q.resource_profile = resource_profile
+
+    if max_children is not None and q.max_children != max_children:
+        q.max_children = max_children
+
+    if memory_max is not None and q.memory_max != memory_max:
+        q.memory_max = memory_max
+
+    if opcache_mem is not None and q.opcache_mem != opcache_mem:
+        q.opcache_mem = opcache_mem
+
+    if cpu_weight is not None and q.cpu_weight != cpu_weight:
+        q.cpu_weight = cpu_weight
 
     try:
         q.created_on = func.now()

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # -------------------------------------------------------------------------
-# WordOps install and update script
+# WordOps (PHP-FPM Isolation Fork) install and update script
 # -------------------------------------------------------------------------
-# Website:       https://wordops.net
-# GitHub:        https://github.com/WordOps/WordOps
-# Copyright (c) 2019-2026 - WordOps
+# GitHub:        https://github.com/rotchajunior/WordOps
+# Upstream:      https://wordops.net
+# Copyright (c) 2019-2026 - WordOps & Contributors
 # This script is licensed under M.I.T
 # -------------------------------------------------------------------------
-# wget -qO wo wops.cc && sudo -E bash wo
+# wget -qO wo https://raw.githubusercontent.com/rotchajunior/WordOps/main/install && sudo -E bash wo
 # -------------------------------------------------------------------------
-# Version 3.23.0 - 2026-08-06
+# Version 4.0.0a1 - 2026-12-10
 # -------------------------------------------------------------------------
 
 # CONTENTS
@@ -57,11 +57,24 @@ wo_lib_error() {
 # 1 - script argument parsing
 ###
 
+WO_ORIG_DIR="$(pwd)"
+WO_GITHUB_REPO="${WO_GITHUB_REPO:-rotchajunior/WordOps}"
+wo_branch_explicit=""
+wo_local_install=""
+
 while [ "$#" -gt 0 ]; do
     case "$1" in
     -b | --branch)
         wo_branch="$2"
+        wo_branch_explicit="y"
         shift
+        ;;
+    --repo)
+        WO_GITHUB_REPO="$2"
+        shift
+        ;;
+    --local)
+        wo_local_install="y"
         ;;
     --force)
         wo_force_install="y"
@@ -71,7 +84,8 @@ while [ "$#" -gt 0 ]; do
         wo_force_install="y"
         ;;
     --mainline | --beta)
-        wo_branch="mainline"
+        wo_branch="main"
+        wo_branch_explicit="y"
         ;;
     -s | --silent)
         wo_force_install="y"
@@ -90,7 +104,7 @@ done
 ###
 if [[ $EUID -ne 0 ]]; then
     wo_lib_echo_fail "Sudo privilege required..."
-    wo_lib_echo_fail "Use: wget -qO wo wops.cc && sudo bash wo  "
+    wo_lib_echo_fail "Use: wget -qO wo https://raw.githubusercontent.com/${WO_GITHUB_REPO}/main/install && sudo bash wo"
     exit 100
 fi
 
@@ -108,7 +122,7 @@ command_exists() {
     command -v "$@" >/dev/null 2>&1
 }
 
-# run functions and exit on failure
+# run functions and preserve failure status
 _run() {
     if [ -n "$2" ]; then
         echo -ne "${TPUT_ECHO}${2}${TPUT_RESET}\t"
@@ -117,12 +131,19 @@ _run() {
         if [ -n "$2" ]; then
             echo -e "${TPUT_FAIL}[KO]${TPUT_RESET}"
         fi
+        return 1
     else
         if [ -n "$2" ]; then
             echo -e "[${TPUT_OK}OK${TPUT_RESET}]"
         fi
+        return 0
     fi
+}
 
+_run_fatal() {
+    if ! _run "$1" "$2"; then
+        wo_lib_error "Step failed: ${2:-$1}. Check ${wo_install_log} for details." 1
+    fi
 }
 
 _curl() {
@@ -131,11 +152,7 @@ _curl() {
 
 wo_init_variables() {
     if [ -z "$wo_branch" ]; then
-        if [ "$wo_travis" = "y" ]; then
-            wo_branch=updating-configuration
-        else
-            wo_branch=master
-        fi
+        wo_branch="main"
     fi
     readonly wo_install_log=/var/log/wo/install.log
     readonly TIME_FORMAT='%d-%b-%Y-%H%M%S'
@@ -162,21 +179,34 @@ wo_check_distro() {
     local wo_distro_version
     wo_distro_version=$(lsb_release -sc)
     if [ -z "$wo_force_install" ]; then
-        if [ "$wo_linux_distro" != "Ubuntu" ] && [ "$wo_linux_distro" != "Debian" ] && [ "$wo_linux_distro" != "Raspbian" ]; then
-            wo_lib_echo_fail "WordOps (wo) only supports Ubuntu, Debian & Raspbian at the moment."
-            wo_lib_echo_fail "You can bypass this warning by adding the flag --force to the install command"
-            wo_lib_echo_fail "Feel free to open a pull-request if you want to add support for another Linux distributions"
+        if [ "$wo_linux_distro" != "Ubuntu" ] && [ "$wo_linux_distro" != "Debian" ]; then
+            wo_lib_echo_fail "This WordOps fork officially supports only Ubuntu 24.04 LTS (Noble) and Debian 12 (Bookworm)."
+            wo_lib_echo_fail "You can bypass this check by adding --force to the install command."
             exit 100
+        fi
+        if echo "$wo_distro_version" | grep -qE "^(noble|bookworm)$"; then
+            :
+        elif echo "$wo_distro_version" | grep -qE "^(jammy|bullseye)$"; then
+            wo_lib_echo_info "Warning: $wo_linux_distro ($wo_distro_version) is NOT officially supported by this fork."
+            wo_lib_echo_info "Official support is limited to Ubuntu 24.04 LTS (Noble) and Debian 12 (Bookworm)."
         else
-            check_wo_linux_distro=$(lsb_release -sc | grep -E "buster|focal|jammy|bullseye|bookworm|noble|trixie")
-            if [ -z "$check_wo_linux_distro" ]; then
-                wo_lib_echo_fail "WordOps (wo) only supports Ubuntu 20.04/22.04/24.04 LTS, Debian 11.x/12.x/13.x and Raspbian 10x./11.x/12.x \n
-                You can bypass this warning by adding the flag --force to the install command"
-                exit 100
-            fi
+            wo_lib_echo_fail "Unsupported OS release: $wo_linux_distro ($wo_distro_version)."
+            wo_lib_echo_fail "Officially supported: Ubuntu 24.04 LTS (Noble) and Debian 12 (Bookworm)."
+            wo_lib_echo_fail "Best-effort (unsupported): Ubuntu 22.04 LTS (Jammy) and Debian 11 (Bullseye)."
+            wo_lib_echo_fail "You can bypass this check by adding --force to the install command."
+            exit 100
+        fi
+        if [ ! -d /run/systemd/system ]; then
+            wo_lib_echo_fail "systemd is required for per-site PHP-FPM isolation, but systemd is not active as PID 1."
+            wo_lib_echo_fail "You can bypass this check by adding --force to the install command."
+            exit 100
+        fi
+        if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
+            wo_lib_echo_fail "cgroups v2 unified hierarchy is required for per-site PHP-FPM resource isolation."
+            wo_lib_echo_fail "You can bypass this check by adding --force to the install command."
+            exit 100
         fi
     fi
-
 }
 
 ###
@@ -206,31 +236,27 @@ wo_dir_init() {
 wo_install_dep() {
     local wo_linux_distro
     wo_linux_distro=$(lsb_release -is)
-    wo_python_venv=$(apt-cache policy python3.12-venv 2>&1 | grep -q Installed)
+    apt-get update || return 1
     if [ "$wo_linux_distro" == "Ubuntu" ]; then
-        # install dependencies
-        add-apt-repository ppa:git-core/ppa -y
+        # install dependencies (software-properties-common before add-apt-repository)
         apt-get --option=Dpkg::options::=--force-confmiss --option=Dpkg::options::=--force-confold --assume-yes install \
-            build-essential curl gzip python3-pip python3-apt python3-venv gcc python3-dev sqlite3 git tar software-properties-common pigz \
-            gnupg2 cron ccze rsync apt-transport-https tree haveged ufw unattended-upgrades tzdata ntp zstd idn \
-            python3-distutils-extra libapt-pkg-dev bash-completion >/dev/null 2>&1
-        if $wo_python_venv; then
-            apt install -yy python3.12-venv >/dev/null 2>&1
-        fi
-
+            build-essential curl wget gzip ca-certificates python3-pip python3-apt python3-venv gcc python3-dev sqlite3 git tar software-properties-common pigz \
+            gnupg2 cron ccze rsync apt-transport-https tree haveged ufw unattended-upgrades tzdata zstd idn locales \
+            python3-distutils-extra libapt-pkg-dev bash-completion || return 1
+        add-apt-repository ppa:git-core/ppa -y >/dev/null 2>&1 || true
     else
         # install dependencies
         apt-get --option=Dpkg::options::=--force-confmiss --option=Dpkg::options::=--force-confold --assume-yes install \
-            build-essential curl gzip dirmngr sudo python3-pip python3-apt python3-venv gcc python3-dev ca-certificates sqlite3 git tar \
-            software-properties-common pigz apt-transport-https gnupg2 cron ccze rsync tree haveged ufw unattended-upgrades tzdata ntp zstd idn \
-            python3-distutils-extra libapt-pkg-dev bash-completion >/dev/null 2>&1
+            build-essential curl wget gzip dirmngr sudo python3-pip python3-apt python3-venv gcc python3-dev ca-certificates sqlite3 git tar \
+            software-properties-common pigz apt-transport-https gnupg2 cron ccze rsync tree haveged ufw unattended-upgrades tzdata zstd idn locales \
+            python3-distutils-extra libapt-pkg-dev bash-completion || return 1
         # add php repository gpg key
-        curl -sSLo /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb
+        curl -fsSLo /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb || return 1
         dpkg -i /tmp/debsuryorg-archive-keyring.deb && rm -f /tmp/debsuryorg-archive-keyring.deb
     fi
-    locale-gen en
+    locale-gen en_US.UTF-8 >/dev/null 2>&1 || locale-gen en >/dev/null 2>&1 || true
     # enable unattended upgades
-    if [ ! -f /etc/apt/apt.conf.d/20auto-upgrades ]; then
+    if [ ! -f /etc/apt/apt.conf.d/20auto-upgrades ] && [ -f /usr/share/unattended-upgrades/20auto-upgrades ]; then
         cp -f /usr/share/unattended-upgrades/20auto-upgrades /etc/apt/apt.conf.d/20auto-upgrades
     fi
 }
@@ -248,11 +274,13 @@ wo_download_gpg_keys() {
     curl -fsSL https://packages.redis.io/gpg | gpg --dearmor | tee /usr/share/keyrings/redis-archive-keyring.gpg >/dev/null 2>&1
 
     # mariadb
-    curl -o /etc/apt/keyrings/mariadb-keyring.pgp 'https://mariadb.org/mariadb_release_signing_key.pgp'
+    curl -fsSLo /etc/apt/keyrings/mariadb-keyring.pgp 'https://mariadb.org/mariadb_release_signing_key.pgp'
 
     # nginx
     if [ "$wo_linux_distro" == "Debian" ]; then
-        curl -fsSL "https://raw.githubusercontent.com/WordOps/WordOps/refs/heads/master/repo.key" | gpg --dearmor | tee /usr/share/keyrings/wordops-archive-keyring.gpg >/dev/null 2>&1
+        { curl -fsSL "https://raw.githubusercontent.com/${WO_GITHUB_REPO}/refs/heads/${wo_branch}/repo.key" \
+            || curl -fsSL "https://raw.githubusercontent.com/${WO_GITHUB_REPO}/refs/heads/main/repo.key"; } \
+            | gpg --dearmor | tee /usr/share/keyrings/wordops-archive-keyring.gpg >/dev/null 2>&1
     fi
     if [ "$wo_linux_distro" == "Raspbian" ]; then
         curl -fsSL "https://download.opensuse.org/repositories/home:virtubox:WordOps/Raspbian_$wo_distro_version/Release.key" | gpg --dearmor | tee /usr/share/keyrings/wordops-archive-keyring.gpg >/dev/null 2>&1
@@ -299,6 +327,8 @@ wo_update_repo() {
 }
 
 wo_timesync() {
+    local wo_distro_codename
+    wo_distro_codename=$(lsb_release -sc)
     # set default ntp pools
     if [ "$wo_distro_codename" != "bookworm" ] && [ "$wo_distro_codename" != "noble" ]; then
         if [ -f /etc/systemd/timesyncd.conf ]; then
@@ -494,136 +524,128 @@ wo_install_acme_sh() {
 
 }
 
+# Setup /opt/wo virtualenv with python-apt (building or falling back to system-site-packages)
+_wo_setup_venv() {
+    local python_ver
+    python_ver=$(python3 -c "import sys; print(sys.version_info[1])")
+    local wo_distro_codename
+    wo_distro_codename=$(lsb_release -sc)
+    local wo_linux_distro
+    wo_linux_distro=$(lsb_release -is)
+
+    if [ -x /opt/wo/bin/python ] && /opt/wo/bin/python -c "import apt" >/dev/null 2>&1; then
+        source /opt/wo/bin/activate
+        /opt/wo/bin/pip uninstall -yq setuptools || true
+        /opt/wo/bin/pip install setuptools==80.0.1 || return 1
+        /opt/wo/bin/pip install -U pip wheel distro || return 1
+        /opt/wo/bin/pip uninstall psutil -y || true
+        /opt/wo/bin/pip uninstall SQLAlchemy -y || true
+    else
+        rm -rf /opt/wo
+        python3 -m venv /opt/wo || return 1
+        source /opt/wo/bin/activate
+        /opt/wo/bin/pip uninstall -yq setuptools || true
+        /opt/wo/bin/pip install setuptools==80.0.1 || return 1
+        /opt/wo/bin/pip install -U pip wheel distro || return 1
+        if [ "$wo_linux_distro" = "Debian" ] || [ "$wo_linux_distro" = "Raspbian" ]; then
+            if [ "$wo_distro_codename" = "stretch" ]; then
+                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@1.4.y#egg=python-apt || true
+            elif [ "$wo_distro_codename" = "bullseye" ]; then
+                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.2.1#egg=python-apt || true
+            elif [ "$wo_distro_codename" = "bookworm" ]; then
+                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.5.3#egg=python-apt || true
+            else
+                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.8.y#egg=python-apt || true
+            fi
+        else
+            if [ "$wo_distro_codename" = "focal" ]; then
+                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.0.0#egg=python-apt || true
+            elif [ "$wo_distro_codename" = "bionic" ]; then
+                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@1.6.y#egg=python-apt || true
+            elif [ "$wo_distro_codename" = "jammy" ]; then
+                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.2.1#egg=python-apt || true
+            else
+                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.8.y#egg=python-apt || true
+            fi
+        fi
+        # Fallback to system python3-apt if compiling python-apt from source failed
+        if ! /opt/wo/bin/python -c "import apt" >/dev/null 2>&1; then
+            python3 -m venv --system-site-packages /opt/wo || return 1
+        fi
+        /opt/wo/bin/python -c "import apt" >/dev/null 2>&1 || return 1
+    fi
+}
+
+_wo_deploy_files() {
+    local python_venv
+    python_venv=$(/opt/wo/bin/python -c "import sys; print(sys.version_info[1])")
+    local site_pkgs="/opt/wo/lib/python3.${python_venv}/site-packages"
+
+    if [ -d "${site_pkgs}/usr" ]; then
+        cp -rf "${site_pkgs}/usr/"* /usr/
+    elif [ -d "/opt/wo/usr" ]; then
+        cp -rf /opt/wo/usr/* /usr/
+    fi
+    if [ -d "${site_pkgs}/etc" ]; then
+        cp -rn "${site_pkgs}/etc/"* /etc/
+    elif [ -d "/opt/wo/etc" ]; then
+        cp -rn /opt/wo/etc/* /etc/
+    fi
+    if [ -f "${site_pkgs}/etc/bash_completion.d/wo_auto.rc" ]; then
+        mkdir -p /etc/bash_completion.d
+        cp -f "${site_pkgs}/etc/bash_completion.d/wo_auto.rc" /etc/bash_completion.d/wo_auto.rc
+    fi
+
+    [ -x /opt/wo/bin/wo ] || return 1
+    rm -rf /usr/local/bin/wo "/usr/local/lib/python3.${python_venv}/dist-packages/"{etc,usr}
+    ln -sf /opt/wo/bin/wo /usr/local/bin/wo
+}
+
 # WordOps install
 wo_install() {
     local python_ver
     python_ver=$(python3 -c "import sys; print(sys.version_info[1])")
     local wo_distro_codename
     wo_distro_codename=$(lsb_release -sc)
-    local wo_linux_distro
-    wo_linux_distro=$(lsb_release -is)
-    if [ -d /usr/local/lib/python3."$python_ver"/dist-packages ]; then
-        cd /usr/local/lib/python3."$python_ver"/dist-packages || exit 1
-    fi
-    if [ "$wo_distro_codename" != "bookworm" ]; then
-        pip uninstall -yq wo wordops ee
+
+    if [ "$wo_distro_codename" != "bookworm" ] && [ "$wo_distro_codename" != "noble" ] && command_exists pip; then
+        pip uninstall -yq wo wordops ee >/dev/null 2>&1 || true
     fi
 
-    cd || exit 1
-    if [ -d /opt/wo/lib/python3."$python_ver"/site-packages/apt ]; then
-        source /opt/wo/bin/activate
-        /opt/wo/bin/pip uninstall -yq setuptools
-        /opt/wo/bin/pip install setuptools==80.0.1
-        /opt/wo/bin/pip install -U pip wheel distro
-        /opt/wo/bin/pip uninstall psutil -y
-        /opt/wo/bin/pip uninstall SQLAlchemy -y
+    cd "$WO_ORIG_DIR" || cd /root || return 1
+    _wo_setup_venv || return 1
+
+    if [ "$wo_local_install" = "y" ] || { [ -f "$WO_ORIG_DIR/setup.py" ] && [ "$wo_branch_explicit" != "y" ]; }; then
+        rm -rf "$WO_ORIG_DIR/dist"
+        /opt/wo/bin/pip install -U "$WO_ORIG_DIR" --upgrade-strategy=eager || return 1
     else
-        rm -rf /opt/wo
-        python3 -m venv /opt/wo
-        source /opt/wo/bin/activate
-        /opt/wo/bin/pip uninstall -yq setuptools
-        /opt/wo/bin/pip install setuptools==80.0.1
-        /opt/wo/bin/pip install -U pip wheel
-        /opt/wo/bin/pip install -U distro
-        if [ "$wo_linux_distro" = "Debian" ] || [ "$wo_linux_distro" = "Raspbian" ]; then
-            if [ "$wo_distro_codename" = "stretch" ]; then
-                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@1.4.y#egg=python-apt
-            elif [ "$wo_distro_codename" = "bullseye" ]; then
-                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.2.1#egg=python-apt
-            elif [ "$wo_distro_codename" = "bookworm" ]; then
-                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.5.3#egg=python-apt
-            else
-                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@1.8.4.y#egg=python-apt
-            fi
-        else
-            if [ "$wo_distro_codename" = "focal" ]; then
-                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.0.0#egg=python-apt
-            elif [ "$wo_distro_codename" = "bionic" ]; then
-                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@1.6.y#egg=python-apt
-            elif [ "$wo_distro_codename" = "jammy" ]; then
-                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.2.1#egg=python-apt
-            else
-                /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.8.y#egg=python-apt
-            fi
-        fi
+        /opt/wo/bin/pip install --force-reinstall --no-cache-dir "wordops @ git+https://github.com/${WO_GITHUB_REPO}.git@${wo_branch}" --upgrade-strategy=eager || return 1
     fi
 
-    if [ "$wo_branch" = "master" ]; then
-        /opt/wo/bin/pip install -U wordops --upgrade-strategy=eager
-    else
-        /opt/wo/bin/pip install -I "git+https://github.com/WordOps/WordOps.git@$wo_branch#egg=wordops" --upgrade-strategy=eager
+    # Ensure setuptools stays pinned at 80.0.1 for pkg_resources compatibility
+    if ! /opt/wo/bin/python -c "import pkg_resources" >/dev/null 2>&1; then
+        /opt/wo/bin/pip install --force-reinstall setuptools==80.0.1 || return 1
     fi
-    local python_venv
-    python_venv=$(python3 -c "import sys; print(sys.version_info[1])")
-    cp -rf /opt/wo/lib/python3."$python_venv"/site-packages/usr/* /usr/
-    cp -rn /opt/wo/lib/python3."$python_venv"/site-packages/etc/* /etc/
-    cp -f /opt/wo/lib/python3."$python_venv"/site-packages/etc/bash_completion.d/wo_auto.rc /etc/bash_completion.d/wo_auto.rc
-    rm -rf /usr/local/bin/wo /usr/local/lib/python3."$python_venv"/dist-packages/{etc,usr}
-    ln -s /opt/wo/bin/wo /usr/local/bin/
-    deactivate
-    if [ ! -d /opt/wo/lib/python3."$python_ver"/site-packages/apt ]; then
-        python3 -m venv --system-site-packages /opt/wo
-    fi
+
+    _wo_deploy_files || return 1
+    deactivate || true
 }
 
-# Clone Github repository if it doesn't exist
+# Install from local checkout (or repository branch in CI)
 wo_travis_install() {
-    local python_ver
-    python_ver=$(python3 -c "import sys; print(sys.version_info[1])")
-    local wo_distro_codename
-    wo_distro_codename=$(lsb_release -sc)
-    local wo_linux_distro
-    wo_linux_distro=$(lsb_release -is)
-    if [ -d ./dist ]; then
-        rm -rf dist
-    fi
-    if [ -f ./setup.py ]; then
-        if [ -d /opt/wo/lib/python3."$python_ver"/site-packages/apt ]; then
-            source /opt/wo/bin/activate
-            /opt/wo/bin/pip uninstall -yq setuptools
-            /opt/wo/bin/pip install setuptools==80.0.1
-            /opt/wo/bin/pip install -U pip wheel
-            /opt/wo/bin/pip uninstall psutil -y
-            /opt/wo/bin/pip uninstall SQLAlchemy -y
-        else
-            rm -rf /opt/wo
-            python3 -m venv /opt/wo
-            source /opt/wo/bin/activate
-            /opt/wo/bin/pip uninstall -yq setuptools
-            /opt/wo/bin/pip install setuptools==80.0.1
-            /opt/wo/bin/pip install -U pip wheel
-            if [ "$wo_linux_distro" = "Debian" ] || [ "$wo_linux_distro" = "Raspbian" ]; then
-                if [ "$wo_distro_codename" = "stretch" ]; then
-                    /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@1.4.y#egg=python-apt
-                elif [ "$wo_distro_codename" = "bullseye" ]; then
-                    /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.2.1#egg=python-apt
-                elif [ "$wo_distro_codename" = "bookworm" ]; then
-                    /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.5.3#egg=python-apt
-                else
-                    /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@1.8.4.y#egg=python-apt
-                fi
-            else
-                if [ "$wo_distro_codename" = "focal" ]; then
-                    /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.0.0#egg=python-apt
-                elif [ "$wo_distro_codename" = "bionic" ]; then
-                    /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@1.6.y#egg=python-apt
-                elif [ "$wo_distro_codename" = "jammy" ]; then
-                    /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.2.1#egg=python-apt
-                else
-                    /opt/wo/bin/pip install git+https://salsa.debian.org/apt-team/python-apt.git@2.8.y#egg=python-apt
-                fi
-            fi
-        fi
-        /opt/wo/bin/pip install -U . --upgrade-strategy=eager
+    cd "$WO_ORIG_DIR" || cd /root || return 1
+    _wo_setup_venv || return 1
+    if [ -f "$WO_ORIG_DIR/setup.py" ]; then
+        rm -rf "$WO_ORIG_DIR/dist"
+        /opt/wo/bin/pip install -U "$WO_ORIG_DIR" --upgrade-strategy=eager || return 1
     else
-        /opt/wo/bin/pip install -U "git+https://github.com/WordOps/WordOps.git@$wo_branch#egg=wordops" --upgrade-strategy=eager
+        /opt/wo/bin/pip install -U "wordops @ git+https://github.com/${WO_GITHUB_REPO}.git@${wo_branch}" --upgrade-strategy=eager || return 1
     fi
-    cp -rf /opt/wo/lib/python3."$python_ver"/site-packages/usr/* /usr/
-    cp -rn /opt/wo/lib/python3."$python_ver"/site-packages/etc/* /etc/
-    cp -f /opt/wo/lib/python3."$python_ver"/site-packages/etc/bash_completion.d/wo_auto.rc /etc/bash_completion.d/wo_auto.rc
-    rm -f /usr/local/bin/wo
-    ln -s /opt/wo/bin/wo /usr/local/bin/
-    deactivate
+    if ! /opt/wo/bin/python -c "import pkg_resources" >/dev/null 2>&1; then
+        /opt/wo/bin/pip install --force-reinstall setuptools==80.0.1 || return 1
+    fi
+    _wo_deploy_files || return 1
+    deactivate || true
 }
 
 wo_upgrade_nginx() {
@@ -801,8 +823,11 @@ wo_woconf() {
         if ! grep -q "letsencrypt" /etc/wo/wo.conf; then
             echo -e '\n[letsencrypt]\n\nkeylength = "ec-384"' >>/etc/wo/wo.conf
         fi
-        if ! grep -q "php" /etc/wo/wo.conf; then
-            echo -e '\n[php]\n\nversion = 8.2' >>/etc/wo/wo.conf
+        if ! grep -q "\[php\]" /etc/wo/wo.conf; then
+            echo -e '\n[php]\n\nversion = 8.4' >>/etc/wo/wo.conf
+        fi
+        if ! grep -q "\[isolation\]" /etc/wo/wo.conf; then
+            echo -e '\n[isolation]\n\nprofile = standard' >>/etc/wo/wo.conf
         fi
     fi
 }
@@ -826,31 +851,35 @@ wo_init() {
             apt-get update -qq >/dev/null 2>&1
         fi
         if ! command_exists curl; then
-            apt-get -y install curl -qq >/dev/null 2>&1
+            apt-get -y install curl ca-certificates -qq >/dev/null 2>&1
         fi
         if ! command_exists lsb_release; then
-            apt-get install lsb-release -qq >/dev/null 2>&1
+            apt-get -y install lsb-release -qq >/dev/null 2>&1
         fi
         if ! command_exists jq; then
-            apt-get install jq -qq >/dev/null 2>&1
+            apt-get -y install jq -qq >/dev/null 2>&1
         fi
         if ! command_exists gpg; then
-            apt-get install gpg -qq >/dev/null 2>&1
+            apt-get -y install gpg -qq >/dev/null 2>&1
         fi
     fi
-    if [ "$wo_force_install" = "y" ]; then
+    if [ "$wo_force_install" = "y" ] || [ ! -t 0 ]; then
         # Check if USER is empty and assign to a variable
         USER_OR_WORDOPS=${USER:-WordOps}
 
         [ ! -f "$HOME/.gitconfig" ] && {
-            bash -c "echo -e \"[user]\n\tname = $USER_OR_WORDOPS\n\temail = root@$HOSTNAME.local\" > $HOME/.gitconfig"
+            bash -c "echo -e \"[user]\n\tname = $USER_OR_WORDOPS\n\temail = root@${HOSTNAME:-localhost}.local\" > \"$HOME/.gitconfig\""
         }
     fi
-    if [ -f ./setup.py ]; then
-        wo_version_new=$(grep "version='" setup.py | awk -F "'" '{print $2}' 2>&1)
+    if [ -f "$WO_ORIG_DIR/setup.py" ]; then
+        wo_version_new=$(grep "version='" "$WO_ORIG_DIR/setup.py" | awk -F "'" '{print $2}' 2>/dev/null)
     else
-        wo_version_new=$(curl -m 5 --retry 3 -sL https://api.github.com/repos/WordOps/WordOps/releases/latest 2>&1 | jq -r '.tag_name')
+        wo_version_new=$(curl -m 5 --retry 2 -sL "https://api.github.com/repos/${WO_GITHUB_REPO}/releases/latest" 2>/dev/null | jq -r '.tag_name // empty' 2>/dev/null)
+        if [ -z "$wo_version_new" ] || [ "$wo_version_new" = "null" ]; then
+            wo_version_new=$(curl -m 5 --retry 2 -sL "https://raw.githubusercontent.com/${WO_GITHUB_REPO}/${wo_branch}/setup.py" 2>/dev/null | grep "version='" | awk -F "'" '{print $2}' 2>/dev/null)
+        fi
     fi
+    wo_version_new="${wo_version_new:-4.0.0a1}"
 
     echo ""
     wo_lib_echo "Welcome to WordOps install/update script ${wo_version_new}"
@@ -866,7 +895,7 @@ wo_php_fix() {
 }
 
 wo_git_secure_path() {
-    if ! grep -q "safe" ~/.gitconfig; then
+    if [ ! -f ~/.gitconfig ] || ! grep -q "safe" ~/.gitconfig; then
         echo -e "\n[safe]\n  directory = *" >>~/.gitconfig
     fi
 }
@@ -877,18 +906,19 @@ wo_git_secure_path() {
 
 # create required directories
 wo_dir_init
-# install lsb_release, curl, gpg and display header
-wo_init
 # define main variables
 wo_init_variables
+# install lsb_release, curl, gpg and display header
+wo_init
+
+if [ -z "$wo_force_install" ] && [ "$wo_purge" != "y" ]; then
+    # check distribution, systemd, and cgroups v2 support
+    wo_check_distro
+fi
+
 # remove old repositories
 _run wo_clean_repo
 _run wo_download_gpg_keys
-
-if [ -z "$wo_force_install" ]; then
-    # check distribution support
-    wo_check_distro
-fi
 
 # wo uninstall script
 if [ "$wo_purge" = "y" ]; then
@@ -918,15 +948,14 @@ else
         fi
 
     fi
-    _run wo_install_dep "Installing wo dependencies"
+    _run_fatal wo_install_dep "Installing wo dependencies"
     _run wo_timesync
     # skip steps if travis
     if [ -z "$wo_travis" ]; then
-        #_run wo_download "Downloading WordOps"
         _run wo_sync_db
-        _run wo_install "Installing WordOps"
+        _run_fatal wo_install "Installing WordOps"
     else
-        _run wo_travis_install "Installing WordOps"
+        _run_fatal wo_travis_install "Installing WordOps"
     fi
     if [ -x /usr/local/bin/ee ]; then
         _run wo_upgrade_nginx "Upgrading Nginx"
@@ -948,13 +977,7 @@ else
         echo
     elif [ "$wo_upgrade" = "1" ]; then
         wo_lib_echo "WordOps (wo) upgrade to $wo_version_new was successful!"
-        wo_lib_echo "Changelog is available on https://github.com/WordOps/WordOps/releases/tag/$wo_version_new"
-        echo
-        version_to_check="v3.21"
-        if echo "$wo_version_new" | grep -q "$version_to_check"; then
-            wo_lib_echo "To upgrade Nginx package and configuration for HTTP/3 QUIC, use the following command"
-            wo_lib_echo_info "wo stack migrate --nginx"
-        fi
+        wo_lib_echo "Repository: https://github.com/${WO_GITHUB_REPO}"
         echo
         wo_lib_echo "To upgrade WordOps web stacks, you can use the command:"
         wo_lib_echo_info "wo stack upgrade"
@@ -962,7 +985,7 @@ else
         wo_lib_echo "To update all other packages, you can use the command:"
         wo_lib_echo_info "wo maintenance"
     else
-        wo_lib_echo "WordOps (wo) installed successfully"
+        wo_lib_echo "WordOps (wo) ${wo_version_new} installed successfully"
         echo
         wo_lib_echo "To enable bash-completion, just use the command:"
         wo_lib_echo_info "bash -l"
@@ -970,13 +993,11 @@ else
         wo_lib_echo "To install WordOps recommended stacks, you can use the command:"
         wo_lib_echo_info "wo stack install"
         echo
-        wo_lib_echo "To create a first WordPress site, you can use the command:"
-        wo_lib_echo_info "wo site create site.tld --wp"
+        wo_lib_echo "To create a first WordPress site with isolated PHP-FPM, you can use:"
+        wo_lib_echo_info "wo site create site.tld --wp --wpfc --php84 -le"
     fi
     echo
-    wo_lib_echo "WordOps Documentation : https://docs.wordops.net"
-    wo_lib_echo "WordOps Community Forum : https://community.wordops.net"
-    echo
-    wo_lib_echo "Give WordOps a GitHub star : https://github.com/WordOps/WordOps/"
+    wo_lib_echo "PHP Isolation Guide : https://github.com/${WO_GITHUB_REPO}/blob/${wo_branch}/docs/PHP_ISOLATION.md"
+    wo_lib_echo "GitHub Repository   : https://github.com/${WO_GITHUB_REPO}"
     echo
 fi

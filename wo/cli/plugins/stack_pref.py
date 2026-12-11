@@ -22,6 +22,8 @@ from wo.core.variables import WOVar
 from wo.core.stackconf import WOConf
 from wo.core.download import WODownload
 from wo.core.checkfqdn import WOFqdn
+from wo.core.phpisolation import (ADMIN_SERVICE_NAME, ADMIN_WEBROOT,
+                                  WOPhpIsolation)
 
 
 def pre_pref(self, apt_packages):
@@ -217,10 +219,7 @@ def post_pref(self, apt_packages, packages, upgrade=False):
                                   .format(ngxcom),
                                   'wpsubdir.mustache', data)
 
-                for wo_php in WOVar.wo_php_versions:
-                    data = dict(upstream="{0}".format(wo_php),
-                                release=WOVar.wo_version)
-                    WOConf.nginxcommon(self)
+                WOConf.nginxcommon(self)
 
             except CommandExecutionError as e:
                 Log.debug(self, "{0}".format(e))
@@ -448,6 +447,11 @@ def post_pref(self, apt_packages, packages, upgrade=False):
                         ngx_limit.write('[Service]\nLimitNOFILE=500000')
                     WOShellExec.cmd_exec(self, 'systemctl daemon-reload')
                     WOService.restart_service(self, 'nginx')
+                # Lock down Nginx FastCGI cache directory to www-data only
+                if os.path.isdir('/var/run/nginx-cache'):
+                    WOFileUtils.chown(self, '/var/run/nginx-cache',
+                                      WOVar.wo_nginx_user, WOVar.wo_nginx_user)
+                    WOFileUtils.chmod(self, '/var/run/nginx-cache', 0o700)
 
         # php conf
         php_list = []
@@ -502,98 +506,21 @@ def post_pref(self, apt_packages, packages, upgrade=False):
                           "/etc/php/{0}/fpm/php.ini".format(php_version[0]))
                 config.write(configfile)
 
-            # Render php-fpm pool template for phpx.x
-            data = dict(pid="/run/php/php{0}-fpm.pid".format(php_version[0]),
-                        error_log="/var/log/php{0}-fpm.log".format(
-                            php_version[0]),
-                        include="/etc/php/{0}/fpm/pool.d/*.conf"
-                        .format(php_version[0]))
-            WOTemplate.deploy(
-                self, '/etc/php/{0}/fpm/php-fpm.conf'.format(php_version[0]),
-                'php-fpm.mustache', data)
-            php_short = php_version[0].replace(".", "")
-            data = dict(pool='www-php{0}'.format(php_short),
-                        listen='php{0}-fpm.sock'.format(php_short),
-                        user='www-data',
-                        group='www-data', listenuser='www-data',
-                        listengroup='www-data', openbasedir=True)
-            WOTemplate.deploy(self, '/etc/php/{0}/fpm/pool.d/www.conf'
-                              .format(php_version[0]),
-                              'php-pool.mustache', data)
-            data = dict(pool='www-two-php{0}'.format(php_short),
-                        listen='php{0}-two-fpm.sock'.format(php_short),
-                        user='www-data',
-                        group='www-data', listenuser='www-data',
-                        listengroup='www-data', openbasedir=True)
-            WOTemplate.deploy(self,
-                              '/etc/php/{0}/fpm/pool.d/www-two.conf'.format(
-                                  php_version[0]),
-                              'php-pool.mustache', data)
-
-            # Generate /etc/php/x.x/fpm/pool.d/debug.conf
-            WOFileUtils.copyfile(self,
-                                 "/etc/php/{0}/fpm/pool.d/www.conf".format(
-                                     php_version[0]),
-                                 "/etc/php/{0}/fpm/pool.d/debug.conf"
-                                 .format(php_version[0]))
-            WOFileUtils.searchreplace(self,
-                                      "/etc/php/{0}/fpm/pool.d/"
-                                      "debug.conf".format(php_version[0]),
-                                      "[www-php{0}]".format(php_short),
-                                      "[debug]")
-            config = configparser.ConfigParser()
-            config.read(
-                '/etc/php/{0}/fpm/pool.d/debug.conf'.format(php_version[0]))
-            config['debug']['listen'] = '127.0.0.1:91{0}'.format(php_short)
-            config['debug']['rlimit_core'] = 'unlimited'
-            config['debug']['slowlog'] = '/var/log/php/{0}/slow.log'.format(
-                php_version[0])
-            config['debug']['request_slowlog_timeout'] = '10s'
-            with open('/etc/php/{0}/fpm/pool.d/debug.conf'
-                      .format(php_version[0]),
-                      encoding='utf-8', mode='w') as confifile:
-                Log.debug(self,
-                          "writting PHP configuration into "
-                          "/etc/php/{0}/fpm/pool.d/debug.conf"
-                          .format(php_version[0]))
-                config.write(confifile)
-
-            with open("/etc/php/{0}/fpm/pool.d/debug.conf"
-                      .format(php_version[0]),
-                      encoding='utf-8', mode='a') as myfile:
-                myfile.write("php_admin_value[xdebug.profiler_output_dir] "
-                             "= /tmp/ \nphp_admin_value[xdebug.profiler_"
-                             "output_name] = cachegrind.out.%p-%H-%R "
-                             "\nphp_admin_flag[xdebug.profiler_enable"
-                             "_trigger] = on \nphp_admin_flag[xdebug."
-                             "profiler_enable] = off\n")
+            # Install isolated systemd unit template and disable legacy php-fpm service
+            WOPhpIsolation.install_php_unit_template(self, php_version[0])
 
             # Disable xdebug
-            if not WOShellExec.cmd_exec(self, "grep -q \';zend_extension\'"
-                                        " /etc/php/{0}/mods-available/"
-                                        "xdebug.ini".format(php_version[0])):
-                WOFileUtils.searchreplace(self, "/etc/php/{0}/"
-                                          "mods-available/"
-                                          "xdebug.ini".format(php_version[0]),
-                                          "zend_extension",
-                                          ";zend_extension")
+            if os.path.isfile('/etc/php/{0}/mods-available/xdebug.ini'.format(php_version[0])):
+                if not WOShellExec.cmd_exec(self, "grep -q \';zend_extension\'"
+                                            " /etc/php/{0}/mods-available/"
+                                            "xdebug.ini".format(php_version[0])):
+                    WOFileUtils.searchreplace(self, "/etc/php/{0}/"
+                                              "mods-available/"
+                                              "xdebug.ini".format(php_version[0]),
+                                              "zend_extension",
+                                              ";zend_extension")
 
-            # PHP and Debug pull configuration
-            if not os.path.exists('{0}22222/htdocs/fpm/status/'
-                                  .format(ngxroot)):
-                Log.debug(self, 'Creating directory '
-                          '{0}22222/htdocs/fpm/status/ '
-                          .format(ngxroot))
-                os.makedirs('{0}22222/htdocs/fpm/status/'
-                            .format(ngxroot))
-                open('{0}22222/htdocs/fpm/status/debug{1}'
-                     .format(ngxroot, php_short),
-                     encoding='utf-8', mode='a').close()
-                open('{0}22222/htdocs/fpm/status/php{1}'
-                     .format(ngxroot, php_short),
-                     encoding='utf-8', mode='a').close()
-
-            # Write info.php
+            # Write info.php for :22222 backend
             if not os.path.exists('{0}22222/htdocs/php/'
                                   .format(ngxroot)):
                 Log.debug(self, 'Creating directory '
@@ -607,42 +534,33 @@ def post_pref(self, apt_packages, packages, upgrade=False):
                           encoding='utf-8', mode='w') as myfile:
                     myfile.write("<?php\nphpinfo();\n?>")
 
-            # write opcache clean for phpxx
-            if not os.path.exists('{0}22222/htdocs/cache/opcache'
-                                  .format(ngxroot)):
-                os.makedirs('{0}22222/htdocs/cache/opcache'
-                            .format(ngxroot))
-            WOFileUtils.textwrite(
-                self, '{0}22222/htdocs/cache/opcache/php{1}.php'
-                .format(ngxroot, php_short),
-                '<?php opcache_reset(); ?>')
-
-            WOFileUtils.chown(self, "{0}22222/htdocs"
-                              .format(ngxroot),
-                              'www-data',
-                              'www-data', recursive=True)
-
             # enable imagick php extension
             WOShellExec.cmd_exec(self, 'phpenmod -v ALL imagick')
 
-            # check service restart or rollback configuration
-            if not WOService.restart_service(self,
-                                             'php{0}-fpm'
-                                             .format(php_version[0])):
-                WOGit.rollback(self, ["/etc/php"], msg="Rollback PHP")
-            else:
-                Log.valide(
-                    self, "Configuring php{0}-fpm".format(php_version[0]))
-                WOGit.add(self, ["/etc/php"], msg="Adding PHP into Git")
+            # Configure isolated wo-admin PHP-FPM service for :22222 backend
+            default_php = (
+                self.app.config.get('php', 'version')
+                if self.app.config.has_section('php') else php_version[0]
+            )
+            if (php_version[0] == default_php or
+                    not os.path.isfile('/etc/systemd/system/{0}'.format(ADMIN_SERVICE_NAME))):
+                WOPhpIsolation.setup_admin_php(self, php_version[0])
+
+            # Reload active isolated site instances for this PHP version on upgrade
+            if upgrade:
+                WOPhpIsolation.reload_all_php_instances(
+                    self, php_version=php_version[0]
+                )
+
+            Log.valide(
+                self, "Configuring isolated php{0}-fpm".format(php_version[0]))
+            WOGit.add(self, ["/etc/php"], msg="Adding PHP into Git")
 
             if os.path.exists('/etc/nginx/conf.d/upstream.conf'):
                 if not WOFileUtils.grepcheck(
                         self, '/etc/nginx/conf.d/upstream.conf',
-                        'php{0}'.format(php_short)):
-                    data = dict(php="9000", debug="9001",
-                                php7="9070", debug7="9170",
-                                php8="9080", debug8="9180",
-                                release=WOVar.wo_version)
+                        'php_woadmin'):
+                    data = dict(release=WOVar.wo_version)
                     WOTemplate.deploy(
                         self, '/etc/nginx/conf.d/upstream.conf',
                         'upstream.mustache', data, True)
@@ -1060,8 +978,8 @@ def post_pref(self, apt_packages, packages, upgrade=False):
                           .format(WOVar.wo_webroot))
                 WOFileUtils.chown(self, '{0}22222/htdocs'
                                   .format(WOVar.wo_webroot),
-                                  'www-data',
-                                  'www-data',
+                                  WOVar.wo_admin_user,
+                                  WOVar.wo_nginx_user,
                                   recursive=True)
 
         # composer install and phpmyadmin update
@@ -1086,8 +1004,8 @@ def post_pref(self, apt_packages, packages, upgrade=False):
                 WOFileUtils.chown(
                     self, '{0}22222/htdocs/db/pma'
                     .format(WOVar.wo_webroot),
-                    'www-data',
-                    'www-data',
+                    WOVar.wo_admin_user,
+                    WOVar.wo_nginx_user,
                     recursive=True)
                 Log.valide(self, "Updating phpMyAdmin")
             if not os.path.exists('{0}22222/htdocs/cache/'
@@ -1107,8 +1025,8 @@ def post_pref(self, apt_packages, packages, upgrade=False):
                     "/var/www/22222/htdocs/cache/redis/phpRedisAdmin")
             WOFileUtils.chown(self, '{0}22222/htdocs'
                               .format(WOVar.wo_webroot),
-                              'www-data',
-                              'www-data',
+                              WOVar.wo_admin_user,
+                              WOVar.wo_nginx_user,
                               recursive=True)
 
         # MySQLtuner
@@ -1207,8 +1125,8 @@ def post_pref(self, apt_packages, packages, upgrade=False):
                           .format(WOVar.wo_webroot))
                 WOFileUtils.chown(self, '{0}22222/htdocs'
                                   .format(WOVar.wo_webroot),
-                                  'www-data',
-                                  'www-data',
+                                  WOVar.wo_admin_user,
+                                  WOVar.wo_nginx_user,
                                   recursive=True)
 
         # Extplorer FileManager
@@ -1228,8 +1146,8 @@ def post_pref(self, apt_packages, packages, upgrade=False):
                       .format(WOVar.wo_webroot))
             WOFileUtils.chown(self, '{0}22222/htdocs'
                               .format(WOVar.wo_webroot),
-                              'www-data',
-                              'www-data',
+                              WOVar.wo_admin_user,
+                              WOVar.wo_nginx_user,
                               recursive=True)
 
         # webgrind
@@ -1276,8 +1194,8 @@ def post_pref(self, apt_packages, packages, upgrade=False):
                       .format(WOVar.wo_webroot))
             WOFileUtils.chown(self, '{0}22222/htdocs'
                               .format(WOVar.wo_webroot),
-                              'www-data',
-                              'www-data',
+                              WOVar.wo_admin_user,
+                              WOVar.wo_nginx_user,
                               recursive=True)
 
         # pt-query-advisor

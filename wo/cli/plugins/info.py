@@ -1,6 +1,5 @@
 """WOInfo Plugin for WordOps"""
 
-import configparser
 import os
 
 from cement.core.controller import CementBaseController, expose
@@ -8,8 +7,10 @@ from pynginxconfig import NginxConfig
 
 from wo.core.aptget import WOAptGet
 from wo.core.logging import Log
-from wo.core.variables import WOVar
 from wo.core.mysql import WOMysql
+from wo.core.phpisolation import ADMIN_SERVICE_NAME, WOPhpIsolation
+from wo.core.services import WOService
+from wo.core.variables import WOVar
 
 
 def wo_info_hook(app):
@@ -22,13 +23,13 @@ class WOInfoController(CementBaseController):
         stacked_on = 'base'
         stacked_type = 'nested'
         description = ('Display configuration information related to Nginx,'
-                       ' PHP and MySQL')
+                       ' isolated PHP-FPM instances and MySQL')
         arguments = [
             (['--mysql'],
                 dict(help='Get MySQL configuration information',
                      action='store_true')),
             (['--php'],
-                dict(help='Get PHP configuration information',
+                dict(help='Get isolated PHP-FPM configuration information',
                      action='store_true')),
             (['--nginx'],
                 dict(help='Get Nginx configuration information',
@@ -66,673 +67,53 @@ class WOInfoController(CementBaseController):
                     client_max_body_size=client_max_body_size)
         self.app.render((data), 'info_nginx.mustache')
 
+    def _print_php_version_info(self, version):
+        """Display installed PHP version and its isolated systemd site instances."""
+        if not WOAptGet.is_installed(self, f'php{version}-fpm'):
+            Log.info(self, f"PHP {version} is not installed")
+            return
+        full_ver = os.popen(
+            f"/usr/bin/php{version} -v 2>/dev/null | head -n1 | cut -d' ' -f2 | cut -d'+' -f1 | tr -d '\n'"
+        ).read()
+        Log.info(self, f"\nPHP {version} ({full_ver}) — Isolated systemd mode:")
+        units = WOService.list_isolated_php_services(self, php_version=version)
+        if not units:
+            Log.info(self, "  (no site instances)")
+            return
+        for unit in units:
+            metrics = WOPhpIsolation.get_service_metrics(self, unit)
+            state = metrics.get('ActiveState', 'unknown')
+            mem_cur = metrics.get('MemoryCurrent', '')
+            mem_max = metrics.get('MemoryMax', '')
+            cur_mb = f"{int(mem_cur) // (1024 * 1024)}M" if mem_cur.isdigit() else '-'
+            max_mb = f"{int(mem_max) // (1024 * 1024)}M" if mem_max.isdigit() else '-'
+            cpu_w = metrics.get('CPUWeight', '-')
+            Log.info(
+                self,
+                f"  {unit:44} state={state:8} mem={cur_mb}/{max_mb} cpu_weight={cpu_w}"
+            )
+
     @expose(hide=True)
     def info_php(self):
-        """Display PHP information"""
+        """Display isolated PHP-FPM information"""
         pargs = self.app.pargs
-        if WOAptGet.is_installed(self, 'php7.4-fpm'):
-            pargs.php74 = True
-        else:
-            Log.info(self, "PHP 7.4 is not installed")
-        if WOAptGet.is_installed(self, 'php8.0-fpm'):
-            pargs.php80 = True
-        else:
-            Log.info(self, "PHP 8.0 is not installed")
-        if WOAptGet.is_installed(self, 'php8.1-fpm'):
-            pargs.php81 = True
-        else:
-            Log.info(self, "PHP 8.1 is not installed")
-        if WOAptGet.is_installed(self, 'php8.2-fpm'):
-            pargs.php82 = True
-        else:
-            Log.info(self, "PHP 8.2 is not installed")
-        if WOAptGet.is_installed(self, 'php8.3-fpm'):
-            pargs.php83 = True
-        else:
-            Log.info(self, "PHP 8.3 is not installed")
-        if WOAptGet.is_installed(self, 'php8.4-fpm'):
-            pargs.php84 = True
-        else:
-            Log.info(self, "PHP 8.4 is not installed")
-        if WOAptGet.is_installed(self, 'php8.5-fpm'):
-            pargs.php85 = True
-        else:
-            Log.info(self, "PHP 8.5 is not installed")
-
-
-        if pargs.php74:
-            self.info_php74()
-        if pargs.php80:
-            self.info_php80()
-        if pargs.php81:
-            self.info_php81()
-        if pargs.php82:
-            self.info_php82()
-        if pargs.php83:
-            self.info_php83()
-        if pargs.php84:
-            self.info_php84()
-        if pargs.php85:
-            self.info_php85()
-
-    @expose(hide=True)
-    def info_php74(self):
-        """Display PHP information"""
-        version = os.popen("/usr/bin/php7.4 -v 2>/dev/null | "
-                           "head -n1 | cut -d' ' -f2 |"
-                           " cut -d'+' -f1 | tr -d '\n'").read
-        config = configparser.ConfigParser()
-        config.read('/etc/php/7.4/fpm/php.ini')
-        expose_php = config['PHP']['expose_php']
-        memory_limit = config['PHP']['memory_limit']
-        post_max_size = config['PHP']['post_max_size']
-        upload_max_filesize = config['PHP']['upload_max_filesize']
-        max_execution_time = config['PHP']['max_execution_time']
-
-        if os.path.exists('/etc/php/7.4/fpm/pool.d/www.conf'):
-            config.read('/etc/php/7.4/fpm/pool.d/www.conf')
-        else:
-            Log.error(self, 'php-fpm pool config not found')
+        specific = [
+            ver for key, ver in WOVar.wo_php_versions.items()
+            if getattr(pargs, key, False)
+        ]
+        versions = specific or [
+            ver for ver in WOVar.wo_php_versions.values()
+            if WOAptGet.is_installed(self, f'php{ver}-fpm')
+        ]
+        if not versions:
+            Log.info(self, "No PHP versions are installed")
             return
-        if config.has_section('www'):
-            wconfig = config['www']
-        elif config.has_section('www-php74'):
-            wconfig = config['www-php74']
-        else:
-            Log.error(self, 'Unable to parse configuration')
-            return
-        www_listen = wconfig['listen']
-        www_ping_path = wconfig['ping.path']
-        www_pm_status_path = wconfig['pm.status_path']
-        www_pm = wconfig['pm']
-        www_pm_max_requests = wconfig['pm.max_requests']
-        www_pm_max_children = wconfig['pm.max_children']
-        www_pm_start_servers = wconfig['pm.start_servers']
-        www_pm_min_spare_servers = wconfig['pm.min_spare_servers']
-        www_pm_max_spare_servers = wconfig['pm.max_spare_servers']
-        www_request_terminate_time = (wconfig
-                                      ['request_terminate_timeout'])
-        try:
-            www_xdebug = (wconfig
-                          ['php_admin_flag[xdebug.profiler_enable'
-                           '_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            www_xdebug = 'off'
-
-        if not os.path.exists('/etc/php/7.4/fpm/pool.d/debug.conf'):
-            Log.error(self, 'php-fpm debug pool config not found')
-            return
-        config.read('/etc/php/7.4/fpm/pool.d/debug.conf')
-        debug_listen = config['debug']['listen']
-        debug_ping_path = config['debug']['ping.path']
-        debug_pm_status_path = config['debug']['pm.status_path']
-        debug_pm = config['debug']['pm']
-        debug_pm_max_requests = config['debug']['pm.max_requests']
-        debug_pm_max_children = config['debug']['pm.max_children']
-        debug_pm_start_servers = config['debug']['pm.start_servers']
-        debug_pm_min_spare_servers = config['debug']['pm.min_spare_servers']
-        debug_pm_max_spare_servers = config['debug']['pm.max_spare_servers']
-        debug_request_terminate = (config['debug']
-                                         ['request_terminate_timeout'])
-        try:
-            debug_xdebug = (config['debug']['php_admin_flag[xdebug.profiler_'
-                                            'enable_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            debug_xdebug = 'off'
-
-        data = dict(version=version, expose_php=expose_php,
-                    memory_limit=memory_limit, post_max_size=post_max_size,
-                    upload_max_filesize=upload_max_filesize,
-                    max_execution_time=max_execution_time,
-                    www_listen=www_listen, www_ping_path=www_ping_path,
-                    www_pm_status_path=www_pm_status_path, www_pm=www_pm,
-                    www_pm_max_requests=www_pm_max_requests,
-                    www_pm_max_children=www_pm_max_children,
-                    www_pm_start_servers=www_pm_start_servers,
-                    www_pm_min_spare_servers=www_pm_min_spare_servers,
-                    www_pm_max_spare_servers=www_pm_max_spare_servers,
-                    www_request_terminate_timeout=www_request_terminate_time,
-                    www_xdebug_profiler_enable_trigger=www_xdebug,
-                    debug_listen=debug_listen, debug_ping_path=debug_ping_path,
-                    debug_pm_status_path=debug_pm_status_path,
-                    debug_pm=debug_pm,
-                    debug_pm_max_requests=debug_pm_max_requests,
-                    debug_pm_max_children=debug_pm_max_children,
-                    debug_pm_start_servers=debug_pm_start_servers,
-                    debug_pm_min_spare_servers=debug_pm_min_spare_servers,
-                    debug_pm_max_spare_servers=debug_pm_max_spare_servers,
-                    debug_request_terminate_timeout=debug_request_terminate,
-                    debug_xdebug_profiler_enable_trigger=debug_xdebug)
-        self.app.render((data), 'info_php.mustache')
-
-    @expose(hide=True)
-    def info_php80(self):
-        """Display PHP information"""
-        version = os.popen("/usr/bin/php8.0 -v 2>/dev/null | "
-                           "head -n1 | cut -d' ' -f2 |"
-                           " cut -d'+' -f1 | tr -d '\n'").read
-        config = configparser.ConfigParser()
-        config.read('/etc/php/8.0/fpm/php.ini')
-        expose_php = config['PHP']['expose_php']
-        memory_limit = config['PHP']['memory_limit']
-        post_max_size = config['PHP']['post_max_size']
-        upload_max_filesize = config['PHP']['upload_max_filesize']
-        max_execution_time = config['PHP']['max_execution_time']
-
-        if os.path.exists('/etc/php/8.0/fpm/pool.d/www.conf'):
-            config.read('/etc/php/8.0/fpm/pool.d/www.conf')
-        else:
-            Log.error(self, 'php-fpm pool config not found')
-        if config.has_section('www'):
-            wconfig = config['www']
-        elif config.has_section('www-php80'):
-            wconfig = config['www-php80']
-        else:
-            Log.error(self, 'Unable to parse configuration')
-        www_listen = wconfig['listen']
-        www_ping_path = wconfig['ping.path']
-        www_pm_status_path = wconfig['pm.status_path']
-        www_pm = wconfig['pm']
-        www_pm_max_requests = wconfig['pm.max_requests']
-        www_pm_max_children = wconfig['pm.max_children']
-        www_pm_start_servers = wconfig['pm.start_servers']
-        www_pm_min_spare_servers = wconfig['pm.min_spare_servers']
-        www_pm_max_spare_servers = wconfig['pm.max_spare_servers']
-        www_request_terminate_time = (wconfig
-                                      ['request_terminate_timeout'])
-        try:
-            www_xdebug = (wconfig
-                          ['php_admin_flag[xdebug.profiler_enable'
-                           '_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            www_xdebug = 'off'
-
-        config.read('/etc/php/8.0/fpm/pool.d/debug.conf')
-        debug_listen = config['debug']['listen']
-        debug_ping_path = config['debug']['ping.path']
-        debug_pm_status_path = config['debug']['pm.status_path']
-        debug_pm = config['debug']['pm']
-        debug_pm_max_requests = config['debug']['pm.max_requests']
-        debug_pm_max_children = config['debug']['pm.max_children']
-        debug_pm_start_servers = config['debug']['pm.start_servers']
-        debug_pm_min_spare_servers = config['debug']['pm.min_spare_servers']
-        debug_pm_max_spare_servers = config['debug']['pm.max_spare_servers']
-        debug_request_terminate = (config['debug']
-                                         ['request_terminate_timeout'])
-        try:
-            debug_xdebug = (config['debug']['php_admin_flag[xdebug.profiler_'
-                                            'enable_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            debug_xdebug = 'off'
-
-        data = dict(version=version, expose_php=expose_php,
-                    memory_limit=memory_limit, post_max_size=post_max_size,
-                    upload_max_filesize=upload_max_filesize,
-                    max_execution_time=max_execution_time,
-                    www_listen=www_listen, www_ping_path=www_ping_path,
-                    www_pm_status_path=www_pm_status_path, www_pm=www_pm,
-                    www_pm_max_requests=www_pm_max_requests,
-                    www_pm_max_children=www_pm_max_children,
-                    www_pm_start_servers=www_pm_start_servers,
-                    www_pm_min_spare_servers=www_pm_min_spare_servers,
-                    www_pm_max_spare_servers=www_pm_max_spare_servers,
-                    www_request_terminate_timeout=www_request_terminate_time,
-                    www_xdebug_profiler_enable_trigger=www_xdebug,
-                    debug_listen=debug_listen, debug_ping_path=debug_ping_path,
-                    debug_pm_status_path=debug_pm_status_path,
-                    debug_pm=debug_pm,
-                    debug_pm_max_requests=debug_pm_max_requests,
-                    debug_pm_max_children=debug_pm_max_children,
-                    debug_pm_start_servers=debug_pm_start_servers,
-                    debug_pm_min_spare_servers=debug_pm_min_spare_servers,
-                    debug_pm_max_spare_servers=debug_pm_max_spare_servers,
-                    debug_request_terminate_timeout=debug_request_terminate,
-                    debug_xdebug_profiler_enable_trigger=debug_xdebug)
-        self.app.render((data), 'info_php.mustache')
-
-    @expose(hide=True)
-    def info_php81(self):
-        """Display PHP information"""
-        version = os.popen("/usr/bin/php8.1 -v 2>/dev/null | "
-                           "head -n1 | cut -d' ' -f2 |"
-                           " cut -d'+' -f1 | tr -d '\n'").read
-        config = configparser.ConfigParser()
-        config.read('/etc/php/8.1/fpm/php.ini')
-        expose_php = config['PHP']['expose_php']
-        memory_limit = config['PHP']['memory_limit']
-        post_max_size = config['PHP']['post_max_size']
-        upload_max_filesize = config['PHP']['upload_max_filesize']
-        max_execution_time = config['PHP']['max_execution_time']
-
-        if os.path.exists('/etc/php/8.1/fpm/pool.d/www.conf'):
-            config.read('/etc/php/8.1/fpm/pool.d/www.conf')
-        else:
-            Log.error(self, 'php-fpm pool config not found')
-        if config.has_section('www'):
-            wconfig = config['www']
-        elif config.has_section('www-php81'):
-            wconfig = config['www-php81']
-        else:
-            Log.error(self, 'Unable to parse configuration')
-        www_listen = wconfig['listen']
-        www_ping_path = wconfig['ping.path']
-        www_pm_status_path = wconfig['pm.status_path']
-        www_pm = wconfig['pm']
-        www_pm_max_requests = wconfig['pm.max_requests']
-        www_pm_max_children = wconfig['pm.max_children']
-        www_pm_start_servers = wconfig['pm.start_servers']
-        www_pm_min_spare_servers = wconfig['pm.min_spare_servers']
-        www_pm_max_spare_servers = wconfig['pm.max_spare_servers']
-        www_request_terminate_time = (wconfig
-                                      ['request_terminate_timeout'])
-        try:
-            www_xdebug = (wconfig
-                          ['php_admin_flag[xdebug.profiler_enable'
-                           '_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            www_xdebug = 'off'
-
-        config.read('/etc/php/8.1/fpm/pool.d/debug.conf')
-        debug_listen = config['debug']['listen']
-        debug_ping_path = config['debug']['ping.path']
-        debug_pm_status_path = config['debug']['pm.status_path']
-        debug_pm = config['debug']['pm']
-        debug_pm_max_requests = config['debug']['pm.max_requests']
-        debug_pm_max_children = config['debug']['pm.max_children']
-        debug_pm_start_servers = config['debug']['pm.start_servers']
-        debug_pm_min_spare_servers = config['debug']['pm.min_spare_servers']
-        debug_pm_max_spare_servers = config['debug']['pm.max_spare_servers']
-        debug_request_terminate = (config['debug']
-                                         ['request_terminate_timeout'])
-        try:
-            debug_xdebug = (config['debug']['php_admin_flag[xdebug.profiler_'
-                                            'enable_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            debug_xdebug = 'off'
-
-        data = dict(version=version, expose_php=expose_php,
-                    memory_limit=memory_limit, post_max_size=post_max_size,
-                    upload_max_filesize=upload_max_filesize,
-                    max_execution_time=max_execution_time,
-                    www_listen=www_listen, www_ping_path=www_ping_path,
-                    www_pm_status_path=www_pm_status_path, www_pm=www_pm,
-                    www_pm_max_requests=www_pm_max_requests,
-                    www_pm_max_children=www_pm_max_children,
-                    www_pm_start_servers=www_pm_start_servers,
-                    www_pm_min_spare_servers=www_pm_min_spare_servers,
-                    www_pm_max_spare_servers=www_pm_max_spare_servers,
-                    www_request_terminate_timeout=www_request_terminate_time,
-                    www_xdebug_profiler_enable_trigger=www_xdebug,
-                    debug_listen=debug_listen, debug_ping_path=debug_ping_path,
-                    debug_pm_status_path=debug_pm_status_path,
-                    debug_pm=debug_pm,
-                    debug_pm_max_requests=debug_pm_max_requests,
-                    debug_pm_max_children=debug_pm_max_children,
-                    debug_pm_start_servers=debug_pm_start_servers,
-                    debug_pm_min_spare_servers=debug_pm_min_spare_servers,
-                    debug_pm_max_spare_servers=debug_pm_max_spare_servers,
-                    debug_request_terminate_timeout=debug_request_terminate,
-                    debug_xdebug_profiler_enable_trigger=debug_xdebug)
-        self.app.render((data), 'info_php.mustache')
-
-    @expose(hide=True)
-    def info_php82(self):
-        """Display PHP information"""
-        version = os.popen("/usr/bin/php8.2 -v 2>/dev/null | "
-                           "head -n1 | cut -d' ' -f2 |"
-                           " cut -d'+' -f1 | tr -d '\n'").read
-        config = configparser.ConfigParser()
-        config.read('/etc/php/8.2/fpm/php.ini')
-        expose_php = config['PHP']['expose_php']
-        memory_limit = config['PHP']['memory_limit']
-        post_max_size = config['PHP']['post_max_size']
-        upload_max_filesize = config['PHP']['upload_max_filesize']
-        max_execution_time = config['PHP']['max_execution_time']
-
-        if os.path.exists('/etc/php/8.2/fpm/pool.d/www.conf'):
-            config.read('/etc/php/8.2/fpm/pool.d/www.conf')
-        else:
-            Log.error(self, 'php-fpm pool config not found')
-        if config.has_section('www'):
-            wconfig = config['www']
-        elif config.has_section('www-php82'):
-            wconfig = config['www-php82']
-        else:
-            Log.error(self, 'Unable to parse configuration')
-        www_listen = wconfig['listen']
-        www_ping_path = wconfig['ping.path']
-        www_pm_status_path = wconfig['pm.status_path']
-        www_pm = wconfig['pm']
-        www_pm_max_requests = wconfig['pm.max_requests']
-        www_pm_max_children = wconfig['pm.max_children']
-        www_pm_start_servers = wconfig['pm.start_servers']
-        www_pm_min_spare_servers = wconfig['pm.min_spare_servers']
-        www_pm_max_spare_servers = wconfig['pm.max_spare_servers']
-        www_request_terminate_time = (wconfig
-                                      ['request_terminate_timeout'])
-        try:
-            www_xdebug = (wconfig
-                          ['php_admin_flag[xdebug.profiler_enable'
-                           '_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            www_xdebug = 'off'
-
-        config.read('/etc/php/8.2/fpm/pool.d/debug.conf')
-        debug_listen = config['debug']['listen']
-        debug_ping_path = config['debug']['ping.path']
-        debug_pm_status_path = config['debug']['pm.status_path']
-        debug_pm = config['debug']['pm']
-        debug_pm_max_requests = config['debug']['pm.max_requests']
-        debug_pm_max_children = config['debug']['pm.max_children']
-        debug_pm_start_servers = config['debug']['pm.start_servers']
-        debug_pm_min_spare_servers = config['debug']['pm.min_spare_servers']
-        debug_pm_max_spare_servers = config['debug']['pm.max_spare_servers']
-        debug_request_terminate = (config['debug']
-                                         ['request_terminate_timeout'])
-        try:
-            debug_xdebug = (config['debug']['php_admin_flag[xdebug.profiler_'
-                                            'enable_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            debug_xdebug = 'off'
-
-        data = dict(version=version, expose_php=expose_php,
-                    memory_limit=memory_limit, post_max_size=post_max_size,
-                    upload_max_filesize=upload_max_filesize,
-                    max_execution_time=max_execution_time,
-                    www_listen=www_listen, www_ping_path=www_ping_path,
-                    www_pm_status_path=www_pm_status_path, www_pm=www_pm,
-                    www_pm_max_requests=www_pm_max_requests,
-                    www_pm_max_children=www_pm_max_children,
-                    www_pm_start_servers=www_pm_start_servers,
-                    www_pm_min_spare_servers=www_pm_min_spare_servers,
-                    www_pm_max_spare_servers=www_pm_max_spare_servers,
-                    www_request_terminate_timeout=www_request_terminate_time,
-                    www_xdebug_profiler_enable_trigger=www_xdebug,
-                    debug_listen=debug_listen, debug_ping_path=debug_ping_path,
-                    debug_pm_status_path=debug_pm_status_path,
-                    debug_pm=debug_pm,
-                    debug_pm_max_requests=debug_pm_max_requests,
-                    debug_pm_max_children=debug_pm_max_children,
-                    debug_pm_start_servers=debug_pm_start_servers,
-                    debug_pm_min_spare_servers=debug_pm_min_spare_servers,
-                    debug_pm_max_spare_servers=debug_pm_max_spare_servers,
-                    debug_request_terminate_timeout=debug_request_terminate,
-                    debug_xdebug_profiler_enable_trigger=debug_xdebug)
-        self.app.render((data), 'info_php.mustache')
-
-    @expose(hide=True)
-    def info_php83(self):
-        """Display PHP information"""
-        version = os.popen("/usr/bin/php8.3 -v 2>/dev/null | "
-                           "head -n1 | cut -d' ' -f2 |"
-                           " cut -d'+' -f1 | tr -d '\n'").read
-        config = configparser.ConfigParser()
-        config.read('/etc/php/8.3/fpm/php.ini')
-        expose_php = config['PHP']['expose_php']
-        memory_limit = config['PHP']['memory_limit']
-        post_max_size = config['PHP']['post_max_size']
-        upload_max_filesize = config['PHP']['upload_max_filesize']
-        max_execution_time = config['PHP']['max_execution_time']
-
-        if os.path.exists('/etc/php/8.3/fpm/pool.d/www.conf'):
-            config.read('/etc/php/8.3/fpm/pool.d/www.conf')
-        else:
-            Log.error(self, 'php-fpm pool config not found')
-        if config.has_section('www'):
-            wconfig = config['www']
-        elif config.has_section('www-php83'):
-            wconfig = config['www-php83']
-        else:
-            Log.error(self, 'Unable to parse configuration')
-        www_listen = wconfig['listen']
-        www_ping_path = wconfig['ping.path']
-        www_pm_status_path = wconfig['pm.status_path']
-        www_pm = wconfig['pm']
-        www_pm_max_requests = wconfig['pm.max_requests']
-        www_pm_max_children = wconfig['pm.max_children']
-        www_pm_start_servers = wconfig['pm.start_servers']
-        www_pm_min_spare_servers = wconfig['pm.min_spare_servers']
-        www_pm_max_spare_servers = wconfig['pm.max_spare_servers']
-        www_request_terminate_time = (wconfig
-                                      ['request_terminate_timeout'])
-        try:
-            www_xdebug = (wconfig
-                          ['php_admin_flag[xdebug.profiler_enable'
-                           '_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            www_xdebug = 'off'
-
-        config.read('/etc/php/8.3/fpm/pool.d/debug.conf')
-        debug_listen = config['debug']['listen']
-        debug_ping_path = config['debug']['ping.path']
-        debug_pm_status_path = config['debug']['pm.status_path']
-        debug_pm = config['debug']['pm']
-        debug_pm_max_requests = config['debug']['pm.max_requests']
-        debug_pm_max_children = config['debug']['pm.max_children']
-        debug_pm_start_servers = config['debug']['pm.start_servers']
-        debug_pm_min_spare_servers = config['debug']['pm.min_spare_servers']
-        debug_pm_max_spare_servers = config['debug']['pm.max_spare_servers']
-        debug_request_terminate = (config['debug']
-                                         ['request_terminate_timeout'])
-        try:
-            debug_xdebug = (config['debug']['php_admin_flag[xdebug.profiler_'
-                                            'enable_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            debug_xdebug = 'off'
-
-        data = dict(version=version, expose_php=expose_php,
-                    memory_limit=memory_limit, post_max_size=post_max_size,
-                    upload_max_filesize=upload_max_filesize,
-                    max_execution_time=max_execution_time,
-                    www_listen=www_listen, www_ping_path=www_ping_path,
-                    www_pm_status_path=www_pm_status_path, www_pm=www_pm,
-                    www_pm_max_requests=www_pm_max_requests,
-                    www_pm_max_children=www_pm_max_children,
-                    www_pm_start_servers=www_pm_start_servers,
-                    www_pm_min_spare_servers=www_pm_min_spare_servers,
-                    www_pm_max_spare_servers=www_pm_max_spare_servers,
-                    www_request_terminate_timeout=www_request_terminate_time,
-                    www_xdebug_profiler_enable_trigger=www_xdebug,
-                    debug_listen=debug_listen, debug_ping_path=debug_ping_path,
-                    debug_pm_status_path=debug_pm_status_path,
-                    debug_pm=debug_pm,
-                    debug_pm_max_requests=debug_pm_max_requests,
-                    debug_pm_max_children=debug_pm_max_children,
-                    debug_pm_start_servers=debug_pm_start_servers,
-                    debug_pm_min_spare_servers=debug_pm_min_spare_servers,
-                    debug_pm_max_spare_servers=debug_pm_max_spare_servers,
-                    debug_request_terminate_timeout=debug_request_terminate,
-                    debug_xdebug_profiler_enable_trigger=debug_xdebug)
-        self.app.render((data), 'info_php.mustache')
-
-    @expose(hide=True)
-    def info_php84(self):
-        """Display PHP information"""
-        version = os.popen("/usr/bin/php8.4 -v 2>/dev/null | "
-                           "head -n1 | cut -d' ' -f2 |"
-                           " cut -d'+' -f1 | tr -d '\n'").read
-        config = configparser.ConfigParser()
-        config.read('/etc/php/8.4/fpm/php.ini')
-        expose_php = config['PHP']['expose_php']
-        memory_limit = config['PHP']['memory_limit']
-        post_max_size = config['PHP']['post_max_size']
-        upload_max_filesize = config['PHP']['upload_max_filesize']
-        max_execution_time = config['PHP']['max_execution_time']
-
-        if os.path.exists('/etc/php/8.4/fpm/pool.d/www.conf'):
-            config.read('/etc/php/8.4/fpm/pool.d/www.conf')
-        else:
-            Log.error(self, 'php-fpm pool config not found')
-            return
-        if config.has_section('www'):
-            wconfig = config['www']
-        elif config.has_section('www-php84'):
-            wconfig = config['www-php84']
-        else:
-            Log.error(self, 'Unable to parse configuration')
-            return
-        www_listen = wconfig['listen']
-        www_ping_path = wconfig['ping.path']
-        www_pm_status_path = wconfig['pm.status_path']
-        www_pm = wconfig['pm']
-        www_pm_max_requests = wconfig['pm.max_requests']
-        www_pm_max_children = wconfig['pm.max_children']
-        www_pm_start_servers = wconfig['pm.start_servers']
-        www_pm_min_spare_servers = wconfig['pm.min_spare_servers']
-        www_pm_max_spare_servers = wconfig['pm.max_spare_servers']
-        www_request_terminate_time = (wconfig
-                                      ['request_terminate_timeout'])
-        try:
-            www_xdebug = (wconfig
-                          ['php_admin_flag[xdebug.profiler_enable'
-                           '_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            www_xdebug = 'off'
-
-        if not os.path.exists('/etc/php/8.4/fpm/pool.d/debug.conf'):
-            Log.error(self, 'php-fpm debug pool config not found')
-            return
-        config.read('/etc/php/8.4/fpm/pool.d/debug.conf')
-        debug_listen = config['debug']['listen']
-        debug_ping_path = config['debug']['ping.path']
-        debug_pm_status_path = config['debug']['pm.status_path']
-        debug_pm = config['debug']['pm']
-        debug_pm_max_requests = config['debug']['pm.max_requests']
-        debug_pm_max_children = config['debug']['pm.max_children']
-        debug_pm_start_servers = config['debug']['pm.start_servers']
-        debug_pm_min_spare_servers = config['debug']['pm.min_spare_servers']
-        debug_pm_max_spare_servers = config['debug']['pm.max_spare_servers']
-        debug_request_terminate = (config['debug']
-                                         ['request_terminate_timeout'])
-        try:
-            debug_xdebug = (config['debug']['php_admin_flag[xdebug.profiler_'
-                                            'enable_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            debug_xdebug = 'off'
-
-        data = dict(version=version, expose_php=expose_php,
-                    memory_limit=memory_limit, post_max_size=post_max_size,
-                    upload_max_filesize=upload_max_filesize,
-                    max_execution_time=max_execution_time,
-                    www_listen=www_listen, www_ping_path=www_ping_path,
-                    www_pm_status_path=www_pm_status_path, www_pm=www_pm,
-                    www_pm_max_requests=www_pm_max_requests,
-                    www_pm_max_children=www_pm_max_children,
-                    www_pm_start_servers=www_pm_start_servers,
-                    www_pm_min_spare_servers=www_pm_min_spare_servers,
-                    www_pm_max_spare_servers=www_pm_max_spare_servers,
-                    www_request_terminate_timeout=www_request_terminate_time,
-                    www_xdebug_profiler_enable_trigger=www_xdebug,
-                    debug_listen=debug_listen, debug_ping_path=debug_ping_path,
-                    debug_pm_status_path=debug_pm_status_path,
-                    debug_pm=debug_pm,
-                    debug_pm_max_requests=debug_pm_max_requests,
-                    debug_pm_max_children=debug_pm_max_children,
-                    debug_pm_start_servers=debug_pm_start_servers,
-                    debug_pm_min_spare_servers=debug_pm_min_spare_servers,
-                    debug_pm_max_spare_servers=debug_pm_max_spare_servers,
-                    debug_request_terminate_timeout=debug_request_terminate,
-                    debug_xdebug_profiler_enable_trigger=debug_xdebug)
-        self.app.render((data), 'info_php.mustache')
-
-    @expose(hide=True)
-    def info_php85(self):
-        """Display PHP information"""
-        version = os.popen("/usr/bin/php8.5 -v 2>/dev/null | "
-                           "head -n1 | cut -d' ' -f2 |"
-                           " cut -d'+' -f1 | tr -d '\n'").read
-        config = configparser.ConfigParser()
-        config.read('/etc/php/8.5/fpm/php.ini')
-        expose_php = config['PHP']['expose_php']
-        memory_limit = config['PHP']['memory_limit']
-        post_max_size = config['PHP']['post_max_size']
-        upload_max_filesize = config['PHP']['upload_max_filesize']
-        max_execution_time = config['PHP']['max_execution_time']
-
-        if os.path.exists('/etc/php/8.5/fpm/pool.d/www.conf'):
-            config.read('/etc/php/8.5/fpm/pool.d/www.conf')
-        else:
-            Log.error(self, 'php-fpm pool config not found')
-        if config.has_section('www'):
-            wconfig = config['www']
-        elif config.has_section('www-php85'):
-            wconfig = config['www-php85']
-        else:
-            Log.error(self, 'Unable to parse configuration')
-        www_listen = wconfig['listen']
-        www_ping_path = wconfig['ping.path']
-        www_pm_status_path = wconfig['pm.status_path']
-        www_pm = wconfig['pm']
-        www_pm_max_requests = wconfig['pm.max_requests']
-        www_pm_max_children = wconfig['pm.max_children']
-        www_pm_start_servers = wconfig['pm.start_servers']
-        www_pm_min_spare_servers = wconfig['pm.min_spare_servers']
-        www_pm_max_spare_servers = wconfig['pm.max_spare_servers']
-        www_request_terminate_time = (wconfig
-                                      ['request_terminate_timeout'])
-        try:
-            www_xdebug = (wconfig
-                          ['php_admin_flag[xdebug.profiler_enable'
-                           '_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            www_xdebug = 'off'
-
-        config.read('/etc/php/8.5/fpm/pool.d/debug.conf')
-        debug_listen = config['debug']['listen']
-        debug_ping_path = config['debug']['ping.path']
-        debug_pm_status_path = config['debug']['pm.status_path']
-        debug_pm = config['debug']['pm']
-        debug_pm_max_requests = config['debug']['pm.max_requests']
-        debug_pm_max_children = config['debug']['pm.max_children']
-        debug_pm_start_servers = config['debug']['pm.start_servers']
-        debug_pm_min_spare_servers = config['debug']['pm.min_spare_servers']
-        debug_pm_max_spare_servers = config['debug']['pm.max_spare_servers']
-        debug_request_terminate = (config['debug']
-                                         ['request_terminate_timeout'])
-        try:
-            debug_xdebug = (config['debug']['php_admin_flag[xdebug.profiler_'
-                                            'enable_trigger]'])
-        except Exception as e:
-            Log.debug(self, "{0}".format(e))
-            debug_xdebug = 'off'
-
-        data = dict(version=version, expose_php=expose_php,
-                    memory_limit=memory_limit, post_max_size=post_max_size,
-                    upload_max_filesize=upload_max_filesize,
-                    max_execution_time=max_execution_time,
-                    www_listen=www_listen, www_ping_path=www_ping_path,
-                    www_pm_status_path=www_pm_status_path, www_pm=www_pm,
-                    www_pm_max_requests=www_pm_max_requests,
-                    www_pm_max_children=www_pm_max_children,
-                    www_pm_start_servers=www_pm_start_servers,
-                    www_pm_min_spare_servers=www_pm_min_spare_servers,
-                    www_pm_max_spare_servers=www_pm_max_spare_servers,
-                    www_request_terminate_timeout=www_request_terminate_time,
-                    www_xdebug_profiler_enable_trigger=www_xdebug,
-                    debug_listen=debug_listen, debug_ping_path=debug_ping_path,
-                    debug_pm_status_path=debug_pm_status_path,
-                    debug_pm=debug_pm,
-                    debug_pm_max_requests=debug_pm_max_requests,
-                    debug_pm_max_children=debug_pm_max_children,
-                    debug_pm_start_servers=debug_pm_start_servers,
-                    debug_pm_min_spare_servers=debug_pm_min_spare_servers,
-                    debug_pm_max_spare_servers=debug_pm_max_spare_servers,
-                    debug_request_terminate_timeout=debug_request_terminate,
-                    debug_xdebug_profiler_enable_trigger=debug_xdebug)
-        self.app.render((data), 'info_php.mustache')
+        for version in versions:
+            self._print_php_version_info(version)
+        if not specific and os.path.exists(f'/etc/systemd/system/{ADMIN_SERVICE_NAME}'):
+            metrics = WOPhpIsolation.get_service_metrics(self, ADMIN_SERVICE_NAME)
+            state = metrics.get('ActiveState', 'unknown')
+            Log.info(self, f"\nAdmin Backend: {ADMIN_SERVICE_NAME} state={state}")
 
     @expose(hide=True)
     def info_mysql(self):
@@ -756,7 +137,7 @@ class WOInfoController(CementBaseController):
                                        "\"show variables\" | grep "
                                        "^interactive_timeout | awk "
                                        "'{print($2)}' | tr -d '\n'").read()
-        max_used_connections = os.popen(f"{mariadb_exec} - e "
+        max_used_connections = os.popen(f"{mariadb_exec} -e "
                                         "\"show global status\" | "
                                         "grep Max_used_connections | awk "
                                         "'{print($2)}' | tr -d '\n'").read()
@@ -777,9 +158,10 @@ class WOInfoController(CementBaseController):
     def default(self):
         """default function for info"""
         pargs = self.app.pargs
-        if (not pargs.nginx and not pargs.php and
-                not pargs.mysql and not pargs.php74 and not pargs.php80 and
-                not pargs.php81 and not pargs.php82 and not pargs.php83):
+        any_php_flag = any(
+            getattr(pargs, key, False) for key in WOVar.wo_php_versions
+        )
+        if not pargs.nginx and not pargs.php and not pargs.mysql and not any_php_flag:
             pargs.nginx = True
             pargs.mysql = True
             pargs.php = True
@@ -791,7 +173,7 @@ class WOInfoController(CementBaseController):
             else:
                 self.info_nginx()
 
-        if pargs.php:
+        if pargs.php or any_php_flag:
             self.info_php()
 
         if pargs.mysql:
@@ -804,6 +186,5 @@ class WOInfoController(CementBaseController):
 def load(app):
     # register the plugin class.. this only happens if the plugin is enabled
     app.handler.register(WOInfoController)
-
     # register a hook (function) to run after arguments are parsed.
     app.hook.register('post_argument_parsing', wo_info_hook)

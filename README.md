@@ -1,37 +1,24 @@
-<p align="center"><img src="https://raw.githubusercontent.com/WordOps/WordOps/master/logo.png" width="400" alt="Wordops" /><a href="https://wordops.net">
+<p align="center"><img src="https://raw.githubusercontent.com/rotchajunior/WordOps/main/logo.png" width="400" alt="WordOps" /></p>
 
-  <br>
-</p>
-
-<h2 align="center">An essential toolset that eases WordPress site and server administration</h2>
+<h2 align="center">WordOps — Per-Site Isolated PHP-FPM Fork (v4.0.0-alpha.1)</h2>
 
 <p align="center">
-<img src="https://docs.wordops.net/images/wordops-intro.gif" width="800" alt="WordOps" />
-</p>
-
-<p align="center">
-<a href="https://github.com/WordOps/WordOps/actions" target="_blank"><img src="https://github.com/WordOps/WordOps/actions/workflows/main.yml/badge.svg?branch=master" alt="CI"></a>
-<img src="https://img.shields.io/github/license/wordops/wordops.svg?cacheSeconds=86400" alt="MIT">
-<img src="https://img.shields.io/github/last-commit/wordops/wordops.svg?cacheSeconds=86400" alt="Commits">
-<img alt="GitHub release" src="https://img.shields.io/github/release/WordOps/WordOps.svg">
-<br><a href="https://pypi.org/project/wordops/" target="_blank"><img alt="PyPI - Downloads" src="https://img.shields.io/pypi/dm/wordops.svg?cacheSeconds=86400"></a>
-<a href="https://twitter.com/WordOps_" target="_blank"><img src="https://img.shields.io/badge/twitter-%40WordOps__-blue.svg?style=flat&logo=twitter&cacheSeconds=86400" alt="Badge Twitter" /></a>
+<img src="https://img.shields.io/badge/release-v4.0.0--alpha.1-orange.svg" alt="Alpha Release">
+<img src="https://img.shields.io/github/license/rotchajunior/WordOps.svg?cacheSeconds=86400" alt="MIT">
+<img src="https://img.shields.io/github/last-commit/rotchajunior/WordOps/main.svg?cacheSeconds=86400" alt="Commits">
 </p>
 
 <p align="center">
   <a href="#key-features">Key Features</a> •
+  <a href="#requirements">Requirements</a> •
+  <a href="#installation">Installation</a> •
   <a href="#usage">Usage</a> •
-  <a href="https://github.com/WordOps/WordOps/projects">RoadMap</a> •
-  <a href="https://github.com/WordOps/WordOps/blob/master/CHANGELOG.md">Changelog</a> •
-  <a href="#credits">Credits</a> •
+  <a href="docs/PHP_ISOLATION.md">PHP Isolation Architecture</a> •
+  <a href="#update--uninstall">Update &amp; Uninstall</a> •
   <a href="#license">License</a>
 </p>
-<p align="center">
-<a href="https://wordops.net" target="_blank"> WordOps.net</a> •
-<a href="https://docs.wordops.net" target="_blank">Documentation</a> •
-<a href="https://community.wordops.net" target="_blank">Community Forum</a> •
-<a href="https://demo.wordops.eu" target="_blank">Dashboard demo</a>
-</p>
+
+> **Alpha Release Notice (`4.0.0a1`):** This is the first alpha release of this WordOps fork featuring mandatory per-site `systemd` PHP-FPM isolation, kernel mount/proc sandboxing, and `cgroups v2` resource profiles. Always test on staging/lab servers before production migrations.
 
 ---
 
@@ -41,7 +28,8 @@
 -   **Fast deployment** : Fast and automated WordPress, Nginx, PHP, MySQL & Redis installation
 -   **Custom Nginx build** : Nginx 1.30.4 - TLS v1.3 HTTP/3 QUIC & Brotli support
 -   **Up-to-date** : PHP 7.4, 8.0, 8.1, 8.2, 8.3, 8.4 & 8.5 - MariaDB 11.4 LTS & Redis 7.0
--   **Secured** : Hardened WordPress security with strict Nginx location directives
+-   **Per-site PHP-FPM isolation** : Every PHP/WordPress site runs under its own unprivileged Linux user (`wo_<slug>_<hash>`), dedicated `systemd` master PHP-FPM instance (`wo-phpX.Y-fpm@<site>.service`), isolated OPcache, kernel mount/proc namespaces, and cgroups v2 limits ([details](docs/PHP_ISOLATION.md))
+-   **Secured** : Hardened WordPress security with strict Nginx location directives, zero shared `www-data` PHP pools, and non-root WP-CLI execution
 -   **Powerful** : Optimized Nginx configurations with multiple cache backends support
 -   **SSL** : Domain, Subdomain & Wildcard Let's Encrypt SSL certificates with DNS API support
 -   **Modern** : Strong ciphers_suite, modern TLS protocols and HSTS support (Grade A+ on [ssllabs](https://www.ssllabs.com/ssltest/analyze.html?d=demo.wordops.eu&latest))
@@ -55,37 +43,100 @@
 
 ### Operating System
 
-#### Recommended
+#### Officially Supported
 
--   Ubuntu 24.04 LTS (Noble)
--   Ubuntu 22.04 LTS (Jammy)
+-   Ubuntu 24.04 LTS (Noble) — systemd 255 / cgroups v2
+-   Debian 12 (Bookworm) — systemd 252 / cgroups v2
 
-#### Also compatible
+#### Best-Effort (Not Officially Supported)
 
--   Debian 11 (Bullseye)
--   Debian 12 (Bookworm)
--   Debian 13 (Trixie)
+-   Ubuntu 22.04 LTS (Jammy) — may work, no official support
+-   Debian 11 (Bullseye) — may work, no official support
 
-#### For testing purpose only
+> **Note:** Older distributions (Ubuntu 20.04, Debian 10, Raspbian) are not supported because per-site PHP-FPM isolation relies on modern `systemd` kernel sandboxing (`ProtectProc=invisible`, `TemporaryFileSystem` + `BindPaths`) and cgroups v2. There is no legacy shared `www-data` PHP pool mode.
 
--   Raspbian 11 (Bullseye)
+### Hardware Recommendation
 
-## Getting Started
+-   Designed for servers with **8 GB to 64 GB RAM** hosting medium and high-traffic sites (each site runs a dedicated PHP-FPM master and isolated OPcache). See [docs/PHP_ISOLATION.md](docs/PHP_ISOLATION.md) for resource profiles (`standard`, `high`, `ultra`) and tuning.
+
+## Installation
+
+### Quick Install (Recommended)
+
+Run the installer as `root` (or with `sudo -E`) on any compatible **Ubuntu 24.04 LTS (Noble)** or **Debian 12 (Bookworm)** server (AMD64 or ARM64):
 
 ```bash
-wget -qO wo wops.cc && sudo bash wo      # Install WordOps
-sudo wo site create example.com --wp     # Install required packages & setup WordPress on example.com
+wget -qO wo https://raw.githubusercontent.com/rotchajunior/WordOps/main/install && sudo -E bash wo
 ```
 
-Detailed Getting Started guide with additional installation methods can be found in [the documentation](https://docs.wordops.net/getting-started/installation-guide/).
+Or using `curl`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rotchajunior/WordOps/main/install | sudo -E bash
+```
+
+### Non-Interactive / Unattended Install
+
+Ideal for automated provisioning, cloud-init, or best-effort systems:
+
+```bash
+wget -qO wo https://raw.githubusercontent.com/rotchajunior/WordOps/main/install && sudo -E bash wo --force
+```
+
+### Install from a Local Git Clone
+
+```bash
+git clone https://github.com/rotchajunior/WordOps.git
+cd WordOps
+sudo -E bash install
+```
+
+### Installer Options
+
+| Flag | Description |
+| :--- | :--- |
+| `-b, --branch <branch>` | Install from a specific Git branch (default: `main`) |
+| `--repo <owner/repo>` | Override GitHub repository (default: `rotchajunior/WordOps`) |
+| `--local` | Force installation from the local checkout (`./setup.py`) |
+| `--force`, `-s`, `--silent` | Non-interactive install and bypass OS / systemd / cgroups v2 checks |
+| `--purge`, `--uninstall` | Back up WordOps metadata and uninstall the `wo` CLI |
+
+> **Installation log:** Detailed installer output is saved to `/var/log/wo/install.log`.
+
+### Post-Install Quickstart
+
+```bash
+# Enable bash completion in the current session
+bash -l
+
+# Install the core web stack (example with PHP 8.3, 8.4, 8.5, Nginx, MariaDB, Redis, WP-CLI)
+sudo wo stack install --nginx --php83 --php84 --php85 --mysql --wpcli --redis
+
+# Create an isolated WordPress site with FastCGI cache, Let's Encrypt SSL, and a random admin username
+# (avoid predictable usernames such as admin, administrador, or the site domain)
+sudo wo site create example.com --wp --wpfc --php84 --user=x9k4m2p7q8v1 --email=ops@example.com -le
+
+# Create a pure static HTML site (no PHP-FPM service spawned)
+sudo wo site create static.example.com --html -le
+
+# Inspect running isolated PHP-FPM services and site resource limits
+sudo wo stack status
+sudo wo site info example.com
+sudo wo info --php
+```
+
+For full details on Linux user isolation, kernel sandboxing, resource profiles (`standard`, `high`, `ultra`), and WP-CLI execution, see [docs/PHP_ISOLATION.md](docs/PHP_ISOLATION.md).
 
 ## Usage
 
 ### Standard WordPress sites
 
 ```bash
-wo site create example.com --wp                # install wordpress with [Current supported PHP release](https://endoflife.date/php) without any page caching
-wo site create example.com --wp  --php84       # install wordpress with PHP 8.4  without any page caching
+wo site create example.com --wp                # install wordpress with default isolated PHP release (profile: standard)
+wo site create example.com --wp --php84 --profile=high   # high-traffic / WooCommerce profile (50 children, 256M OPcache, 5G MemoryMax)
+wo site create example.com --wpfc --profile=ultra        # dedicated/heavy profile (static 80 children, 512M OPcache, 10G MemoryMax)
+wo site update example.com --profile=high --max-children=60 --memory-max=6G
+wo clean --opcache example.com                 # gracefully flush OPcache for a single site without affecting neighbors
 wo site create example.com --wpfc              # install wordpress + nginx fastcgi_cache
 wo site create example.com --wpredis           # install wordpress + nginx redis_cache
 wo site create example.com --wprocket          # install wordpress with WP-Rocket plugin
@@ -150,10 +201,19 @@ wo site create example.com --wp --letsencrypt --hsts # wordpress & letsencrypt w
 wo site create example.com --wp -le=wildcard --dns=dns_cf # wordpress & wildcard SSL certificate with Cloudflare DNS API
 ```
 
-## Update WordOps
+## Update & Uninstall
+
+### Update WordOps
 
 ```bash
-wo update
+sudo wo update          # Update from https://github.com/rotchajunior/WordOps (branch: main)
+sudo wo update --force  # Force reinstall latest commit from main without prompt
+```
+
+### Uninstall WordOps CLI
+
+```bash
+wget -qO wo https://raw.githubusercontent.com/rotchajunior/WordOps/main/install && sudo bash wo --purge
 ```
 
 ## Support

@@ -1,9 +1,10 @@
 """WordOps file utils core classes."""
+import codecs
 import fileinput
+import grp
 import os
 import pwd
 import shutil
-import codecs
 
 from wo.core.logging import Log
 
@@ -158,8 +159,8 @@ class WOFileUtils():
             recursive: if recursive is True change owner for all
                        files in directory
         """
-        userid = pwd.getpwnam(user)[2]
-        groupid = pwd.getpwnam(user)[3]
+        userid = pwd.getpwnam(user).pw_uid
+        groupid = grp.getgrnam(group).gr_gid
         try:
             Log.debug(self, "Changing ownership of {0}, Userid:{1},Groupid:{2}"
                       .format(path, userid, groupid))
@@ -168,12 +169,15 @@ class WOFileUtils():
             if recursive:
                 for root, dirs, files in os.walk(path):
                     for d in dirs:
-                        os.chown(os.path.join(root, d), userid,
-                                 groupid)
+                        dpath = os.path.join(root, d)
+                        if not os.path.islink(dpath):
+                            os.chown(dpath, userid, groupid)
                     for f in files:
-                        os.chown(os.path.join(root, f), userid,
-                                 groupid)
-            os.chown(path, userid, groupid)
+                        fpath = os.path.join(root, f)
+                        if not os.path.islink(fpath):
+                            os.chown(fpath, userid, groupid)
+            if not os.path.islink(path):
+                os.chown(path, userid, groupid)
         except shutil.Error as e:
             Log.debug(self, "{0}".format(e))
             Log.error(self, "Unable to change owner : {0}".format(path))
@@ -203,33 +207,35 @@ class WOFileUtils():
             Log.debug(self, "{0}".format(e.strerror))
             Log.error(self, "Unable to change owner : {0}".format(path))
 
-    def wpperm(self, path, harden=False):
+    def wpperm(self, path, harden=False, user='www-data', group='www-data'):
         """
             Fix WordPress site permissions
             path : WordPress site path
             harden : set 750/640 instead of 755/644
         """
-        userid = pwd.getpwnam('www-data')[2]
-        groupid = pwd.getpwnam('www-data')[3]
+        userid = pwd.getpwnam(user).pw_uid
+        groupid = grp.getgrnam(group).gr_gid
         try:
             Log.debug(self, "Fixing WordPress permissions of {0}"
                       .format(path))
             if harden:
-                dperm = '0o750'
-                fperm = '0o640'
+                dperm = 0o2750
+                fperm = 0o640
             else:
-                dperm = '0o755'
-                fperm = '0o644'
+                dperm = 0o755
+                fperm = 0o644
 
             for root, dirs, files in os.walk(path):
                 for d in dirs:
-                    os.chown(os.path.join(root, d), userid,
-                             groupid)
-                    os.chmod(os.path.join(root, d), dperm)
+                    dpath = os.path.join(root, d)
+                    if not os.path.islink(dpath):
+                        os.chown(dpath, userid, groupid)
+                        os.chmod(dpath, dperm)
                 for f in files:
-                    os.chown(os.path.join(root, d), userid,
-                             groupid)
-                    os.chmod(os.path.join(root, f), fperm)
+                    fpath = os.path.join(root, f)
+                    if not os.path.islink(fpath):
+                        os.chown(fpath, userid, groupid)
+                        os.chmod(fpath, fperm)
         except OSError as e:
             Log.debug(self, "{0}".format(e.strerror))
             Log.error(self, "Unable to change owner : {0}".format(path))

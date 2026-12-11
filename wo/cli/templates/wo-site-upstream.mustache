@@ -1,0 +1,5 @@
+# WordOps Isolated PHP-FPM upstream for {{site_name}}
+upstream {{upstream_name}} {
+    server unix:/run/php-wo/{{site_name}}/php-fpm.sock;
+    keepalive {{keepalive}};
+}

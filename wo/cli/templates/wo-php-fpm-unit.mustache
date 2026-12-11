@@ -1,0 +1,45 @@
+[Unit]
+Description=WordOps Isolated PHP {{php_version}} FastCGI Process Manager (%i)
+Documentation=man:php-fpm{{php_version}}(8)
+After=network.target
+
+[Service]
+Type=notify
+ExecStartPre=+/bin/sh -c 'mkdir -p /run/php-wo/%i && chown --reference=/var/www/%i/htdocs /run/php-wo/%i && chmod 0750 /run/php-wo/%i'
+ExecStart=/usr/sbin/php-fpm{{php_version}} --nodaemonize --fpm-config /var/www/%i/conf/php/php-fpm.conf -c /var/www/%i/conf/php/php.ini
+ExecStartPost=+/bin/sh -c 'chgrp www-data /run/php-wo/%i /run/php-wo/%i/php-fpm.sock && chmod 0750 /run/php-wo/%i && chmod 0660 /run/php-wo/%i/php-fpm.sock'
+ExecReload=/bin/kill -USR2 $MAINPID
+ExecStopPost=+/bin/rm -rf /run/php-wo/%i
+Restart=on-failure
+RestartSec=2s
+LimitNOFILE=65536
+
+# Kernel-level sandboxing
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=true
+LockPersonality=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027
+
+# Mount namespace isolation for /var/www
+TemporaryFileSystem=/var/www:ro
+BindPaths=/var/www/%i
+ReadWritePaths=/var/www/%i/htdocs /var/www/%i/tmp /var/www/%i/sessions /var/www/%i/logs/php -/var/www/%i/wp-config.php /run/php-wo
+
+# cgroups v2 accounting
+MemoryAccounting=true
+CPUAccounting=true
+TasksAccounting=true
+
+[Install]
+WantedBy=multi-user.target

@@ -418,13 +418,13 @@ class WOStackUpgradeController(CementBaseController):
                                 .format(WOVar.wo_webroot))
                     WOFileUtils.chown(self, "{0}22222/htdocs"
                                       .format(WOVar.wo_webroot),
-                                      'www-data',
-                                      'www-data', recursive=True)
+                                      WOVar.wo_admin_user,
+                                      WOVar.wo_nginx_user, recursive=True)
                     Log.valide(self, "Upgrading phpMyAdmin")
                 if os.path.exists('{0}22222/htdocs'.format(WOVar.wo_webroot)):
                     WOFileUtils.chown(self, "{0}22222/htdocs"
                                       .format(WOVar.wo_webroot),
-                                      'www-data',
-                                      'www-data', recursive=True)
+                                      WOVar.wo_admin_user,
+                                      WOVar.wo_nginx_user, recursive=True)
 
             Log.info(self, "Successfully updated packages")

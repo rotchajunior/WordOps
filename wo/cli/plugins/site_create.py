@@ -13,6 +13,8 @@ from wo.core.domainvalidate import WODomain
 from wo.core.git import WOGit
 from wo.core.logging import Log
 from wo.core.nginxhashbucket import hashbucket
+from wo.core.phpisolation import (PROFILES, generate_site_user,
+                                  resolve_profile_config)
 from wo.core.services import WOService
 from wo.core.sslutils import SSL
 from wo.core.variables import WOVar
@@ -100,6 +102,22 @@ class WOSiteCreateController(CementBaseController):
             (['--vhostonly'], dict(help="only create vhost and database "
                                    "without installing WordPress",
                                    action='store_true')),
+            (['--profile'],
+                dict(help="PHP-FPM isolation resource profile",
+                     choices=tuple(sorted(PROFILES.keys())),
+                     default=None)),
+            (['--max-children'],
+                dict(help="override PHP-FPM pm.max_children",
+                     type=int, default=None, dest='max_children')),
+            (['--memory-max'],
+                dict(help="override cgroups MemoryMax (e.g. 2048M or 4G)",
+                     default=None, dest='memory_max')),
+            (['--opcache-mem'],
+                dict(help="override PHP OPcache memory in MB",
+                     type=int, default=None, dest='opcache_mem')),
+            (['--cpu-weight'],
+                dict(help="override cgroups CPUWeight (1-10000)",
+                     type=int, default=None, dest='cpu_weight')),
         ]
         for php_version, php_number in WOVar.wo_php_versions.items():
             arguments.append(([f'--{php_version}'],
@@ -270,26 +288,59 @@ class WOSiteCreateController(CementBaseController):
             pass
 
         # Initialize all PHP versions to False
+        php_version = None
         for version in WOVar.wo_php_versions:
             data[version] = False
 
         # Check for PHP versions in pargs
-        for pargs_version, version in WOVar.wo_php_versions.items():
-            if data and getattr(pargs, pargs_version, False):
-                data[pargs_version] = True
-                data['wo_php'] = pargs_version
-                php_version = version
-                break
-        else:
-            if self.app.config.has_section('php'):
-                config_php_ver = self.app.config.get('php', 'version')
+        if not data.get('static') and not data.get('subsite'):
+            for pargs_version, version in WOVar.wo_php_versions.items():
+                if data and getattr(pargs, pargs_version, False):
+                    data[pargs_version] = True
+                    data['wo_php'] = pargs_version
+                    php_version = version
+                    break
+            else:
+                if self.app.config.has_section('php'):
+                    config_php_ver = self.app.config.get('php', 'version')
 
-                for wo_key, php_ver in WOVar.wo_php_versions.items():
-                    if php_ver == config_php_ver:
-                        data[wo_key] = True
-                        data['wo_php'] = wo_key
-                        php_version = php_ver
-                        break
+                    for wo_key, php_ver in WOVar.wo_php_versions.items():
+                        if php_ver == config_php_ver:
+                            data[wo_key] = True
+                            data['wo_php'] = wo_key
+                            php_version = php_ver
+                            break
+
+        # Resolve and validate isolation profile for PHP sites
+        default_profile = 'standard'
+        if self.app.config.has_section('isolation') and self.app.config.has_option('isolation', 'profile'):
+            default_profile = self.app.config.get('isolation', 'profile')
+        site_profile = pargs.profile or default_profile
+        site_user = None
+        if not data.get('static') and not data.get('proxy') and not data.get('alias') and not data.get('subsite'):
+            try:
+                resolved_cfg = resolve_profile_config(
+                    profile=site_profile,
+                    max_children=pargs.max_children,
+                    memory_max=pargs.memory_max,
+                    opcache_mem=pargs.opcache_mem,
+                    cpu_weight=pargs.cpu_weight,
+                )
+            except ValueError as e:
+                Log.error(self, str(e))
+            site_user = generate_site_user(wo_domain)
+            data['php_version'] = php_version
+            data['site_user'] = site_user
+            data['resource_profile'] = resolved_cfg['profile']
+            data['max_children'] = pargs.max_children
+            data['memory_max'] = pargs.memory_max
+            data['opcache_mem'] = pargs.opcache_mem
+            data['cpu_weight'] = pargs.cpu_weight
+        elif data.get('subsite'):
+            site_user = parent_site_info.site_user
+            php_version = parent_site_info.php_version
+            data['site_user'] = site_user
+            data['php_version'] = php_version
 
         if ((not pargs.wpfc) and (not pargs.wpsc) and
             (not pargs.wprocket) and
@@ -326,7 +377,9 @@ class WOSiteCreateController(CementBaseController):
                          "There was a serious error encountered...")
                 Log.info(self, Log.FAIL + "Cleaning up afterwards...")
                 doCleanupAction(self, domain=wo_domain,
-                                webroot=data['webroot'])
+                                webroot=data['webroot'],
+                                php_version=data.get('php_version'),
+                                site_user=data.get('site_user'))
                 Log.debug(self, str(e))
                 Log.error(self, "Check the log for details: "
                           "`tail /var/log/wo/wordops.log` "
@@ -373,13 +426,15 @@ class WOSiteCreateController(CementBaseController):
                          " http://{0}".format(wo_domain))
 
             elif 'subsite' in data.keys() and data['subsite']:
-                addNewSite(self, wo_domain, stype, cache, wo_site_webroot)
+                addNewSite(self, wo_domain, stype, cache, wo_site_webroot,
+                           php_version=php_version, site_user=site_user,
+                           resource_profile=parent_site_info.resource_profile)
                 # Service Nginx Reload
                 if not WOService.reload_service(self, 'nginx'):
                     Log.info(self, Log.FAIL +
                              "There was a serious error encountered...")
                     Log.info(self, Log.FAIL + "Cleaning up afterwards...")
-                    doCleanupAction(self, domain=wo_domain)
+                    doCleanupAction(self, domain=wo_domain, delete_user=False)
                     deleteSiteInfo(self, wo_domain)
                     Log.error(self, "service nginx reload failed. "
                               "check issues with `nginx -t` command")
@@ -396,7 +451,13 @@ class WOSiteCreateController(CementBaseController):
                 if not php_version:
                     php_version = None
                 addNewSite(self, wo_domain, stype, cache, wo_site_webroot,
-                           php_version=php_version)
+                           php_version=php_version,
+                           site_user=data.get('site_user'),
+                           resource_profile=data.get('resource_profile'),
+                           max_children=data.get('max_children'),
+                           memory_max=data.get('memory_max'),
+                           opcache_mem=data.get('opcache_mem'),
+                           cpu_weight=data.get('cpu_weight'))
 
             # Setup database for MySQL site
             if 'wo_db_name' in data.keys() and not data['wp']:
@@ -487,7 +548,9 @@ class WOSiteCreateController(CementBaseController):
                          "There was a serious error encountered...")
                 Log.info(self, Log.FAIL + "Cleaning up afterwards...")
                 doCleanupAction(self, domain=wo_domain,
-                                webroot=data['webroot'])
+                                webroot=data['webroot'],
+                                php_version=data.get('php_version'),
+                                site_user=data.get('site_user'))
                 if 'wo_db_name' in data.keys():
                     doCleanupAction(self, domain=wo_domain,
                                     dbname=data['wo_db_name'],
@@ -505,14 +568,17 @@ class WOSiteCreateController(CementBaseController):
                       .format(wo_www_domain, stype, cache))
             # Setup Permissions for webroot
             try:
-                setwebrootpermissions(self, data['webroot'])
+                setwebrootpermissions(self, data['webroot'],
+                                      site_user=data.get('site_user'))
             except SiteError as e:
                 Log.debug(self, str(e))
                 Log.info(self, Log.FAIL +
                          "There was a serious error encountered...")
                 Log.info(self, Log.FAIL + "Cleaning up afterwards...")
                 doCleanupAction(self, domain=wo_domain,
-                                webroot=data['webroot'])
+                                webroot=data['webroot'],
+                                php_version=data.get('php_version'),
+                                site_user=data.get('site_user'))
                 if 'wo_db_name' in data.keys():
                     print("Inside db cleanup")
                     doCleanupAction(self, domain=wo_domain,

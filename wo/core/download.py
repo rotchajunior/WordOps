@@ -47,10 +47,12 @@ class WODownload():
         except requests.RequestException as e:
             Log.debug(self, str(e))
             Log.error(self, "Unable to query GitHub API")
+        if req.status_code != 200 or not isinstance(github_json, dict):
+            return None
         if name:
-            return github_json["name"]
+            return github_json.get("name")
         else:
-            return github_json["tag_name"]
+            return github_json.get("tag_name")
 
     def pma_release(self):
         """Get the latest phpmyadmin release number from a json file"""

@@ -19,10 +19,14 @@ from wo.core.git import WOGit
 from wo.core.logging import Log
 from wo.core.mysql import (MySQLConnectionError, StatementExcecutionError,
                            WOMysql)
+from wo.core.phpisolation import (WOPhpIsolation, generate_site_user,
+                                  upstream_conf_path)
 from wo.core.services import WOService
 from wo.core.shellexec import CommandExecutionError, WOShellExec
 from wo.core.sslutils import SSL
+from wo.core.stackconf import WOConf
 from wo.core.variables import WOVar
+from wo.core.wpcli import WOWp
 
 
 class SiteError(Exception):
@@ -60,17 +64,81 @@ def check_domain_exists(self, domain):
 
 def setupdomain(self, data):
 
-    # for debug purpose
-    # for key, value in data.items() :
-    #     print (key, value)
-
     wo_domain_name = data['site_name']
     wo_site_webroot = data['webroot']
+    is_php_site = (
+        not data.get('static')
+        and not data.get('proxy')
+        and not data.get('alias')
+        and not data.get('subsite')
+    )
 
-    # Check if nginx configuration already exists
-    # if os.path.isfile('/etc/nginx/sites-available/{0}'
-    #                   .format(wo_domain_name)):
-    #     raise SiteError("nginx configuration already exists for site")
+    # Creating webroot directories & isolated PHP-FPM before Nginx validation
+    Log.info(self, "Setting up webroot \t\t", end='')
+    try:
+        if is_php_site:
+            php_ver = data.get('php_version')
+            if not php_ver and data.get('wo_php') in WOVar.wo_php_versions:
+                php_ver = WOVar.wo_php_versions[data['wo_php']]
+            if not php_ver:
+                php_ver = (
+                    self.app.config.get('php', 'version')
+                    if self.app.config.has_section('php') else '8.4'
+                )
+            data['php_version'] = php_ver
+            site_user = data.get('site_user') or generate_site_user(wo_domain_name)
+            data['site_user'] = site_user
+
+            old_php_ver = data.get('old_php_version')
+            if old_php_ver and old_php_ver != php_ver:
+                iso_meta = WOPhpIsolation.switch_site_php_version(
+                    self, wo_domain_name, wo_site_webroot,
+                    old_php_ver, php_ver, site_user,
+                    profile=data.get('resource_profile', 'standard'),
+                    max_children=data.get('max_children'),
+                    memory_max=data.get('memory_max'),
+                    opcache_mem=data.get('opcache_mem'),
+                    cpu_weight=data.get('cpu_weight'),
+                )
+            else:
+                iso_meta = WOPhpIsolation.provision_site_php(
+                    self, wo_domain_name, wo_site_webroot,
+                    php_ver, site_user=site_user,
+                    profile=data.get('resource_profile', 'standard'),
+                    max_children=data.get('max_children'),
+                    memory_max=data.get('memory_max'),
+                    opcache_mem=data.get('opcache_mem'),
+                    cpu_weight=data.get('cpu_weight'),
+                    start=True,
+                )
+            data['upstream_name'] = iso_meta['upstream_name']
+            WOConf.deploy_site_nginx_php(self, data, iso_meta['upstream_name'])
+        else:
+            if not os.path.exists('{0}/htdocs'.format(wo_site_webroot)):
+                os.makedirs('{0}/htdocs'.format(wo_site_webroot))
+            if not os.path.exists('{0}/logs'.format(wo_site_webroot)):
+                os.makedirs('{0}/logs'.format(wo_site_webroot))
+            if not os.path.exists('{0}/conf/nginx'.format(wo_site_webroot)):
+                os.makedirs('{0}/conf/nginx'.format(wo_site_webroot))
+
+        WOFileUtils.create_symlink(self, ['/var/log/nginx/{0}.access.log'
+                                          .format(wo_domain_name),
+                                          '{0}/logs/access.log'
+                                          .format(wo_site_webroot)])
+        WOFileUtils.create_symlink(self, ['/var/log/nginx/{0}.error.log'
+                                          .format(wo_domain_name),
+                                          '{0}/logs/error.log'
+                                          .format(wo_site_webroot)])
+    except Exception as e:
+        Log.debug(self, str(e))
+        raise SiteError("setup webroot failed for site: {0}".format(e))
+    finally:
+        if (os.path.exists('{0}/htdocs'.format(wo_site_webroot)) and
+                os.path.exists('{0}/logs'.format(wo_site_webroot))):
+            Log.info(self, "[" + Log.ENDC + "Done" + Log.OKBLUE + "]")
+        else:
+            Log.info(self, "[" + Log.ENDC + "Fail" + Log.OKBLUE + "]")
+            raise SiteError("setup webroot failed for site")
 
     Log.info(self, "Setting up NGINX configuration \t", end='')
     # write nginx config for file
@@ -107,36 +175,6 @@ def setupdomain(self, data):
                                       .format(wo_domain_name),
                                       '/etc/nginx/sites-enabled/{0}'
                                       .format(wo_domain_name)])
-
-    # Creating htdocs & logs directory
-    Log.info(self, "Setting up webroot \t\t", end='')
-    try:
-        if not os.path.exists('{0}/htdocs'.format(wo_site_webroot)):
-            os.makedirs('{0}/htdocs'.format(wo_site_webroot))
-        if not os.path.exists('{0}/logs'.format(wo_site_webroot)):
-            os.makedirs('{0}/logs'.format(wo_site_webroot))
-        if not os.path.exists('{0}/conf/nginx'.format(wo_site_webroot)):
-            os.makedirs('{0}/conf/nginx'.format(wo_site_webroot))
-
-        WOFileUtils.create_symlink(self, ['/var/log/nginx/{0}.access.log'
-                                          .format(wo_domain_name),
-                                          '{0}/logs/access.log'
-                                          .format(wo_site_webroot)])
-        WOFileUtils.create_symlink(self, ['/var/log/nginx/{0}.error.log'
-                                          .format(wo_domain_name),
-                                          '{0}/logs/error.log'
-                                          .format(wo_site_webroot)])
-    except Exception as e:
-        Log.debug(self, str(e))
-        raise SiteError("setup webroot failed for site")
-    finally:
-        # TODO Check if directories are setup
-        if (os.path.exists('{0}/htdocs'.format(wo_site_webroot)) and
-                os.path.exists('{0}/logs'.format(wo_site_webroot))):
-            Log.info(self, "[" + Log.ENDC + "Done" + Log.OKBLUE + "]")
-        else:
-            Log.info(self, "[" + Log.ENDC + "Fail" + Log.OKBLUE + "]")
-            raise SiteError("setup webroot failed for site")
 
 
 def setupdatabase(self, data):
@@ -268,11 +306,14 @@ def setupwordpress(self, data, vhostonly=False):
     if 'wp-pass' in data.keys() and data['wp-pass']:
         wo_wp_pass = data['wp-pass']
 
+    site_user = data.get('site_user') or generate_site_user(wo_domain_name)
+    php_ver = data.get('php_version')
+
     Log.info(self, "Downloading WordPress \t\t", end='')
     WOFileUtils.chdir(self, '{0}/htdocs/'.format(wo_site_webroot))
     try:
-        if WOShellExec.cmd_exec(self, "wp --allow-root core"
-                                " download"):
+        if WOWp.wpcli(self, "core download", site_user=site_user,
+                      webroot=wo_site_webroot, php_version=php_ver):
             pass
         else:
             Log.info(self, "[" + Log.ENDC + Log.FAIL +
@@ -306,30 +347,17 @@ def setupwordpress(self, data, vhostonly=False):
     Log.debug(self, "Setting up wp-config file")
     if not data['multisite']:
         Log.debug(self, "Generating wp-config for WordPress Single site")
-        Log.debug(self, "/bin/bash -c \"{0} --allow-root "
-                  .format(WOVar.wo_wpcli_path) +
-                  "config create " +
-                  "--dbname=\'{0}\' --dbprefix=\'{1}\' --dbuser=\'{2}\' "
-                  "--dbhost=\'{3}\' "
-                  .format(data['wo_db_name'], wo_wp_prefix,
-                          data['wo_db_user'], data['wo_db_host']) +
-                  "--dbpass= "
-                  "--extra-php<<PHP \n {0}\nPHP\""
-                  .format("\n\ndefine(\'WP_DEBUG\', false);"))
         try:
-            if WOShellExec.cmd_exec(self, "/bin/bash -c \"{0} --allow-root"
-                                    .format(WOVar.wo_wpcli_path) +
-                                    " config create " +
-                                    "--dbname=\'{0}\' --dbprefix=\'{1}\' "
-                                    "--dbuser=\'{2}\' --dbhost=\'{3}\' "
-                                    .format(data['wo_db_name'], wo_wp_prefix,
-                                            data['wo_db_user'],
-                                            data['wo_db_host']
-                                            ) +
-                                    "--dbpass=\'{0}\'\""
-                                    .format(data['wo_db_pass']),
-                                    log=False
-                                    ):
+            if WOWp.wpcli(
+                self,
+                "config create --dbname='{0}' --dbprefix='{1}' "
+                "--dbuser='{2}' --dbhost='{3}' --dbpass='{4}'"
+                .format(data['wo_db_name'], wo_wp_prefix,
+                        data['wo_db_user'], data['wo_db_host'],
+                        data['wo_db_pass']),
+                site_user=site_user, webroot=wo_site_webroot,
+                php_version=php_ver, log=False
+            ):
                 pass
             else:
                 raise SiteError("generate wp-config failed for wp single site")
@@ -337,36 +365,19 @@ def setupwordpress(self, data, vhostonly=False):
             raise SiteError("generate wp-config failed for wp single site")
     else:
         Log.debug(self, "Generating wp-config for WordPress multisite")
-        Log.debug(self, "/bin/bash -c \"{0} --allow-root "
-                  .format(WOVar.wo_wpcli_path) +
-                  "config create " +
-                  "--dbname=\'{0}\' --dbprefix=\'{1}\' --dbhost=\'{2}\' "
-                  .format(data['wo_db_name'],
-                          wo_wp_prefix, data['wo_db_host']) +
-                  "--dbuser=\'{0}\' --dbpass= "
-                  "--extra-php<<PHP \n {1} {2} \nPHP\""
-                  .format(data['wo_db_user'],
-                          "\ndefine(\'WPMU_ACCEL_REDIRECT\',"
-                          " true);",
-                          "\ndefine(\'CONCATENATE_SCRIPTS\',"
-                          " false);"))
         try:
-            if WOShellExec.cmd_exec(self, "/bin/bash -c \"{0} --allow-root"
-                                    .format(WOVar.wo_wpcli_path) +
-                                    " config create " +
-                                    "--dbname=\'{0}\' --dbprefix=\'{1}\' "
-                                    "--dbhost=\'{2}\' "
-                                    .format(data['wo_db_name'], wo_wp_prefix,
-                                            data['wo_db_host']) +
-                                    "--dbuser=\'{0}\' --dbpass=\'{1}\' "
-                                    "--extra-php<<PHP \n "
-                                    "\n{2} \nPHP\""
-                                    .format(data['wo_db_user'],
-                                            data['wo_db_pass'],
-                                            "\ndefine(\'WPMU_ACCEL_REDIRECT\',"
-                                            " true);"),
-                                    log=False
-                                    ):
+            if WOWp.wpcli(
+                self,
+                "config create --dbname='{0}' --dbprefix='{1}' "
+                "--dbhost='{2}' --dbuser='{3}' --dbpass='{4}' "
+                "--extra-php<<PHP\n\n{5}\nPHP"
+                .format(data['wo_db_name'], wo_wp_prefix,
+                        data['wo_db_host'], data['wo_db_user'],
+                        data['wo_db_pass'],
+                        "define('WPMU_ACCEL_REDIRECT', true);"),
+                site_user=site_user, webroot=wo_site_webroot,
+                php_version=php_ver, log=False
+            ):
                 pass
             else:
                 raise SiteError("generate wp-config failed for wp multi site")
@@ -390,30 +401,29 @@ def setupwordpress(self, data, vhostonly=False):
         wp_val = wp_conf[1]
         var_raw = (bool(wp_val == 'true' or wp_val == 'false'))
         try:
-            WOShellExec.cmd_exec(
-                self, "/bin/bash -c \"{0} --allow-root "
-                .format(WOVar.wo_wpcli_path) +
-                "config set {0} "
-                "\'{1}\' {wp_raw}\""
-                .format(wp_var, wp_val,
-                        wp_raw='--raw'
-                        if var_raw is True else ''))
+            WOWp.wpcli(
+                self,
+                "config set {0} '{1}' {wp_raw}".format(
+                    wp_var, wp_val, wp_raw='--raw' if var_raw is True else ''
+                ),
+                site_user=site_user, webroot=wo_site_webroot,
+                php_version=php_ver,
+            )
         except CommandExecutionError as e:
             Log.failed(self, "Configuring WordPress")
             Log.debug(self, str(e))
             Log.error(self, 'Unable to define wp-config.php variables')
     Log.valide(self, "Configuring WordPress")
 
-    # WOFileUtils.mvfile(self, os.getcwd()+'/wp-config.php',
-    #                   os.path.abspath(os.path.join(os.getcwd(), os.pardir)))
-
     try:
-
-        Log.debug(self, "Moving file from {0} to {1}".format(os.getcwd(
-        ) + '/wp-config.php', os.path.abspath(os.path.join(os.getcwd(),
-                                                           os.pardir))))
-        shutil.move(os.getcwd() + '/wp-config.php',
-                    os.path.abspath(os.path.join(os.getcwd(), os.pardir)))
+        wp_cfg_src = os.path.join(wo_site_webroot, 'htdocs', 'wp-config.php')
+        wp_cfg_dst = os.path.join(wo_site_webroot, 'wp-config.php')
+        Log.debug(self, "Moving file from {0} to {1}".format(
+            wp_cfg_src, wp_cfg_dst
+        ))
+        shutil.move(wp_cfg_src, wp_cfg_dst)
+        WOFileUtils.chown(self, wp_cfg_dst, site_user, site_user)
+        os.chmod(wp_cfg_dst, 0o600)
     except Exception as e:
         Log.debug(self, str(e))
         Log.error(self, 'Unable to move file from {0} to {1}'
@@ -456,24 +466,16 @@ def setupwordpress(self, data, vhostonly=False):
     Log.wait(self, "Installing WordPress")
     if not data['multisite']:
         Log.debug(self, "Creating tables for WordPress Single site")
-        Log.debug(
-            self, "{0} --allow-root core install "
-                  .format(WOVar.wo_wpcli_path) +
-                  "--url=\'{0}\' --title=\'{0}\' --admin_name=\'{1}\' "
-                  .format(data['site_name'], wo_wp_user) +
-                  "--admin_password= --admin_email=\'{0}\'"
-                  .format(wo_wp_email))
         try:
-            if WOShellExec.cmd_exec(
-                self, "{0} --allow-root core "
-                .format(WOVar.wo_wpcli_path) +
-                "install --url=\'{0}\' --title=\'{0}\' "
-                "--admin_name=\'{1}\' "
-                .format(data['site_name'], wo_wp_user) +
-                "--admin_password=\'{0}\' "
-                "--admin_email=\'{1}\'"
-                .format(wo_wp_pass, wo_wp_email),
-                    log=False):
+            if WOWp.wpcli(
+                self,
+                "core install --url='{0}' --title='{0}' "
+                "--admin_name='{1}' --admin_password='{2}' --admin_email='{3}'"
+                .format(data['site_name'], wo_wp_user,
+                        wo_wp_pass, wo_wp_email),
+                site_user=site_user, webroot=wo_site_webroot,
+                php_version=php_ver, log=False
+            ):
                 pass
             else:
                 Log.failed(self, "Installing WordPress")
@@ -483,31 +485,19 @@ def setupwordpress(self, data, vhostonly=False):
             raise SiteError("setup WordPress tables failed for single site")
     else:
         Log.debug(self, "Creating tables for WordPress multisite")
-        Log.debug(self, "{0} --allow-root "
-                  .format(WOVar.wo_wpcli_path) +
-                  "core multisite-install "
-                  "--url=\'{0}\' --title=\'{0}\' --admin_name=\'{1}\' "
-                  .format(data['site_name'], wo_wp_user) +
-                  "--admin_password= --admin_email=\'{0}\' "
-                  "{subdomains}"
-                  .format(wo_wp_email,
-                          subdomains='--subdomains'
-                          if not data['wpsubdir'] else ''))
         try:
-            if WOShellExec.cmd_exec(
-                self, "{0} --allow-root "
-                .format(WOVar.wo_wpcli_path) +
-                "core multisite-install "
-                "--url=\'{0}\' --title=\'{0}\' "
-                "--admin_name=\'{1}\' "
-                .format(data['site_name'], wo_wp_user) +
-                "--admin_password=\'{0}\' "
-                "--admin_email=\'{1}\' "
-                "{subdomains}"
-                .format(wo_wp_pass, wo_wp_email,
+            if WOWp.wpcli(
+                self,
+                "core multisite-install --url='{0}' --title='{0}' "
+                "--admin_name='{1}' --admin_password='{2}' "
+                "--admin_email='{3}' {subdomains}"
+                .format(data['site_name'], wo_wp_user, wo_wp_pass,
+                        wo_wp_email,
                         subdomains='--subdomains'
                         if not data['wpsubdir'] else ''),
-                    log=False):
+                site_user=site_user, webroot=wo_site_webroot,
+                php_version=php_ver, log=False
+            ):
                 pass
             else:
                 Log.failed(self, "Installing WordPress")
@@ -518,10 +508,9 @@ def setupwordpress(self, data, vhostonly=False):
     Log.valide(self, "Installing WordPress")
     Log.debug(self, "Updating WordPress permalink")
     try:
-        WOShellExec.cmd_exec(self, " {0} --allow-root "
-                             .format(WOVar.wo_wpcli_path) +
-                             "rewrite structure "
-                             "/%postname%/")
+        WOWp.wpcli(self, "rewrite structure /%postname%/",
+                   site_user=site_user, webroot=wo_site_webroot,
+                   php_version=php_ver)
     except CommandExecutionError as e:
         Log.debug(self, str(e))
         raise SiteError("Update wordpress permalinks failed")
@@ -606,22 +595,23 @@ def setupwordpress(self, data, vhostonly=False):
         plugin_data = json.dumps(plugin_data_object)
         setupwp_plugin(self, 'cache-enabler', 'cache-enabler',
                        plugin_data, data)
-        WOShellExec.cmd_exec(
-            self, "/bin/bash -c \"{0} --allow-root "
-            .format(WOVar.wo_wpcli_path) +
-            "config set WP_CACHE "
-            "true --raw\"")
+        WOWp.wpcli(
+            self, "config set WP_CACHE true --raw",
+            site_user=site_user, webroot=wo_site_webroot,
+            php_version=php_ver)
 
     if vhostonly:
         try:
-            WOShellExec.cmd_exec(self, "/bin/bash -c \"{0} --allow-root "
-                                 .format(WOVar.wo_wpcli_path) +
-                                 "db clean --yes\"")
+            WOWp.wpcli(
+                self, "db clean --yes",
+                site_user=site_user, webroot=wo_site_webroot,
+                php_version=php_ver)
             WOFileUtils.chdir(self, '{0}'.format(wo_site_webroot))
             WOFileUtils.rm(self, "{0}/htdocs".format(wo_site_webroot))
             WOFileUtils.mkdir(self, "{0}/htdocs".format(wo_site_webroot))
             WOFileUtils.chown(self, "{0}/htdocs".format(wo_site_webroot),
-                              'www-data', 'www-data')
+                              site_user, WOVar.wo_nginx_user)
+            os.chmod("{0}/htdocs".format(wo_site_webroot), 0o2750)
         except CommandExecutionError:
             raise SiteError("Cleaning WordPress install failed")
 
@@ -633,14 +623,19 @@ def setupwordpress(self, data, vhostonly=False):
 
 def setupwordpressnetwork(self, data):
     wo_site_webroot = data['webroot']
+    site_user = data.get('site_user') or generate_site_user(data['site_name'])
+    php_ver = data.get('php_version')
     WOFileUtils.chdir(self, '{0}/htdocs/'.format(wo_site_webroot))
     Log.info(self, "Setting up WordPress Network \t", end='')
     try:
-        if WOShellExec.cmd_exec(self, 'wp --allow-root core multisite-convert'
-                                ' --title=\'{0}\' {subdomains}'
-                                .format(data['www_domain'],
-                                        subdomains='--subdomains'
-                                        if not data['wpsubdir'] else '')):
+        if WOWp.wpcli(
+            self,
+            "core multisite-convert --title='{0}' {subdomains}"
+            .format(data['www_domain'],
+                    subdomains='--subdomains' if not data['wpsubdir'] else ''),
+            site_user=site_user, webroot=wo_site_webroot,
+            php_version=php_ver
+        ):
             pass
         else:
             Log.info(self, "[" + Log.ENDC + Log.FAIL +
@@ -656,27 +651,28 @@ def setupwordpressnetwork(self, data):
 
 def installwp_plugin(self, plugin_name, data):
     wo_site_webroot = data['webroot']
+    site_user = data.get('site_user') or generate_site_user(data['site_name'])
+    php_ver = data.get('php_version')
     Log.wait(self, "Installing plugin {0}"
              .format(plugin_name))
     WOFileUtils.chdir(self, '{0}/htdocs/'.format(wo_site_webroot))
     try:
-        WOShellExec.cmd_exec(self, "{0} plugin "
-                             .format(WOVar.wo_wpcli_path) +
-                             "--allow-root install "
-                             "{0}".format(plugin_name))
+        WOWp.wpcli(self, "plugin install {0}".format(plugin_name),
+                   site_user=site_user, webroot=wo_site_webroot,
+                   php_version=php_ver)
     except CommandExecutionError as e:
         Log.debug(self, str(e))
         raise SiteError("plugin installation failed")
 
     try:
-        WOShellExec.cmd_exec(self, "{0} plugin "
-                             .format(WOVar.wo_wpcli_path) +
-                             "--allow-root activate "
-                             "{0} {na}"
-                             .format(plugin_name,
-                                     na='--network' if data['multisite']
-                                     else ''
-                                     ))
+        WOWp.wpcli(
+            self,
+            "plugin activate {0} {na}".format(
+                plugin_name, na='--network' if data['multisite'] else ''
+            ),
+            site_user=site_user, webroot=wo_site_webroot,
+            php_version=php_ver
+        )
     except CommandExecutionError as e:
         Log.failed(self, "Installing plugin {0}"
                    .format(plugin_name))
@@ -690,21 +686,20 @@ def installwp_plugin(self, plugin_name, data):
 
 def uninstallwp_plugin(self, plugin_name, data):
     wo_site_webroot = data['webroot']
+    site_user = data.get('site_user') or generate_site_user(data['site_name'])
+    php_ver = data.get('php_version')
     Log.debug(self, "Uninstalling plugin {0}, please wait..."
               .format(plugin_name))
     WOFileUtils.chdir(self, '{0}/htdocs/'.format(wo_site_webroot))
     Log.wait(self, "Uninstalling plugin {0}"
              .format(plugin_name))
     try:
-        WOShellExec.cmd_exec(self, "{0} plugin "
-                             .format(WOVar.wo_wpcli_path) +
-                             "--allow-root deactivate "
-                             "{0}".format(plugin_name))
-
-        WOShellExec.cmd_exec(self, "{0} plugin "
-                             .format(WOVar.wo_wpcli_path) +
-                             "--allow-root uninstall "
-                             "{0}".format(plugin_name))
+        WOWp.wpcli(self, "plugin deactivate {0}".format(plugin_name),
+                   site_user=site_user, webroot=wo_site_webroot,
+                   php_version=php_ver)
+        WOWp.wpcli(self, "plugin uninstall {0}".format(plugin_name),
+                   site_user=site_user, webroot=wo_site_webroot,
+                   php_version=php_ver)
     except CommandExecutionError as e:
         Log.failed(self, "Uninstalling plugin {0}"
                    .format(plugin_name))
@@ -717,17 +712,21 @@ def uninstallwp_plugin(self, plugin_name, data):
 
 def setupwp_plugin(self, plugin_name, plugin_option, plugin_data, data):
     wo_site_webroot = data['webroot']
+    site_user = data.get('site_user') or generate_site_user(data['site_name'])
+    php_ver = data.get('php_version')
     Log.wait(self, "Setting plugin {0}"
              .format(plugin_name))
     WOFileUtils.chdir(self, '{0}/htdocs/'.format(wo_site_webroot))
 
     if not data['multisite']:
         try:
-            WOShellExec.cmd_exec(self, "{0} "
-                                 .format(WOVar.wo_wpcli_path) +
-                                 "--allow-root option update "
-                                 "{0} \'{1}\' --format=json"
-                                 .format(plugin_option, plugin_data))
+            WOWp.wpcli(
+                self,
+                "option update {0} '{1}' --format=json"
+                .format(plugin_option, plugin_data),
+                site_user=site_user, webroot=wo_site_webroot,
+                php_version=php_ver
+            )
         except CommandExecutionError as e:
             Log.failed(self, "Setting plugin {0}"
                        .format(plugin_name))
@@ -738,12 +737,13 @@ def setupwp_plugin(self, plugin_name, plugin_option, plugin_data, data):
                        .format(plugin_name))
     else:
         try:
-            WOShellExec.cmd_exec(self, "{0} "
-                                 .format(WOVar.wo_wpcli_path) +
-                                 "--allow-root network meta update 1 "
-                                 "{0} \'{1}\' --format=json"
-                                 .format(plugin_option, plugin_data
-                                         ))
+            WOWp.wpcli(
+                self,
+                "network meta update 1 {0} '{1}' --format=json"
+                .format(plugin_option, plugin_data),
+                site_user=site_user, webroot=wo_site_webroot,
+                php_version=php_ver
+            )
         except CommandExecutionError as e:
             Log.failed(self, "Setting plugin {0}"
                        .format(plugin_name))
@@ -754,12 +754,20 @@ def setupwp_plugin(self, plugin_name, plugin_option, plugin_data, data):
                        .format(plugin_name))
 
 
-def setwebrootpermissions(self, webroot):
+def setwebrootpermissions(self, webroot, site_user=None):
     Log.debug(self, "Setting up permissions")
     try:
         WOFileUtils.findBrokenSymlink(self, f'{webroot}')
-        WOFileUtils.chown(self, webroot, WOVar.wo_php_user,
-                          WOVar.wo_php_user, recursive=True)
+        if not site_user:
+            domain = os.path.basename(webroot.rstrip('/'))
+            info = getSiteInfo(self, domain)
+            if info and info.site_user:
+                site_user = info.site_user
+        if site_user:
+            WOPhpIsolation.apply_site_permissions(self, webroot, site_user)
+        else:
+            WOFileUtils.chown(self, webroot, WOVar.wo_nginx_user,
+                              WOVar.wo_nginx_user, recursive=True)
     except Exception as e:
         Log.debug(self, str(e))
         raise SiteError("problem occured while setting up webroot permissions")
@@ -936,10 +944,13 @@ def updatewpuserpassword(self, wo_domain, wo_site_webroot):
 
     wo_wp_user = ''
     wo_wp_pass = ''
+    info = getSiteInfo(self, wo_domain)
+    site_user = info.site_user if info and info.site_user else generate_site_user(wo_domain)
+    php_ver = info.php_version if info else None
     WOFileUtils.chdir(self, '{0}/htdocs/'.format(wo_site_webroot))
 
-    if not WOShellExec.cmd_exec(self, "wp --allow-root core"
-                                " is-installed"):
+    if not WOWp.wpcli(self, "core is-installed", site_user=site_user,
+                      webroot=wo_site_webroot, php_version=php_ver):
         # Exit if wo_domain is not wordpress install
         Log.error(self, "{0} does not seem to be a WordPress site"
                   .format(wo_domain))
@@ -953,8 +964,9 @@ def updatewpuserpassword(self, wo_domain, wo_site_webroot):
     if wo_wp_user == "?":
         Log.info(self, "Fetching WordPress user list")
         try:
-            WOShellExec.cmd_exec(self, "wp --allow-root user list "
-                                 "--fields=user_login | grep -v user_login")
+            WOWp.wpcli(self, "user list --fields=user_login | grep -v user_login",
+                       site_user=site_user, webroot=wo_site_webroot,
+                       php_version=php_ver)
         except CommandExecutionError as e:
             Log.debug(self, "{0}".format(e))
             raise SiteError("fetch wp userlist command failed")
@@ -963,9 +975,11 @@ def updatewpuserpassword(self, wo_domain, wo_site_webroot):
         wo_wp_user = 'admin'
 
     try:
-        is_user_exist = WOShellExec.cmd_exec(self, "wp --allow-root user list "
-                                             "--fields=user_login | grep {0}$ "
-                                             .format(wo_wp_user))
+        is_user_exist = WOWp.wpcli(
+            self, "user list --fields=user_login | grep {0}$".format(wo_wp_user),
+            site_user=site_user, webroot=wo_site_webroot,
+            php_version=php_ver
+        )
     except CommandExecutionError as e:
         Log.debug(self, "{0}".format(e))
         raise SiteError("if wp user exists check command failed")
@@ -985,9 +999,13 @@ def updatewpuserpassword(self, wo_domain, wo_site_webroot):
             raise SiteError("failed to read password input ")
 
         try:
-            WOShellExec.cmd_exec(self, "wp --allow-root user update {0}"
-                                 "  --user_pass={1}"
-                                 .format(wo_wp_user, wo_wp_pass))
+            WOWp.wpcli(
+                self,
+                "user update {0} --user_pass='{1}'"
+                .format(wo_wp_user, wo_wp_pass),
+                site_user=site_user, webroot=wo_site_webroot,
+                php_version=php_ver, log=False
+            )
         except CommandExecutionError as e:
             Log.debug(self, str(e))
             raise SiteError("wp user password update command failed")
@@ -1454,31 +1472,35 @@ def deleteWebRoot(self, webroot):
 
 
 def removeNginxConf(self, domain):
-    if os.path.isfile('/etc/nginx/sites-available/{0}'
-                      .format(domain)):
+    up_path = upstream_conf_path(domain)
+    removed = False
+    if os.path.isfile('/etc/nginx/sites-available/{0}'.format(domain)):
         Log.debug(self, "Removing Nginx configuration")
-        WOFileUtils.rm(self, '/etc/nginx/sites-enabled/{0}'
-                       .format(domain))
-        WOFileUtils.rm(self, '/etc/nginx/sites-available/{0}'
-                       .format(domain))
+        WOFileUtils.rm(self, '/etc/nginx/sites-enabled/{0}'.format(domain))
+        WOFileUtils.rm(self, '/etc/nginx/sites-available/{0}'.format(domain))
+        removed = True
+    if os.path.isfile(up_path):
+        WOFileUtils.rm(self, up_path)
+        removed = True
+    if removed:
         WOService.reload_service(self, 'nginx')
         WOGit.add(self, ["/etc/nginx"],
-                  msg="Deleted {0} "
-                  .format(domain))
+                  msg="Deleted {0} ".format(domain))
 
 
 def doCleanupAction(self, domain='', webroot='', dbname='', dbuser='',
-                    dbhost=''):
+                    dbhost='', php_version=None, site_user=None,
+                    delete_user=True):
     """
-       Removes the nginx configuration and database for the domain provided.
-       doCleanupAction(self, domain='sitename', webroot='',
-                       dbname='', dbuser='', dbhost='')
+       Removes the nginx configuration, isolated PHP-FPM, and database for the domain provided.
     """
     if domain:
-        if os.path.isfile('/etc/nginx/sites-available/{0}'
-                          .format(domain)):
-            removeNginxConf(self, domain)
-            WOAcme.removeconf(self, domain)
+        removeNginxConf(self, domain)
+        WOAcme.removeconf(self, domain)
+        WOPhpIsolation.remove_site_php(
+            self, domain, php_version=php_version,
+            site_user=site_user, delete_user=delete_user
+        )
 
     if webroot:
         deleteWebRoot(self, webroot)

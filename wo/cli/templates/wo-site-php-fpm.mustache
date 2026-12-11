@@ -1,0 +1,38 @@
+; WordOps Isolated PHP-FPM configuration for {{site_name}}
+[global]
+pid = /run/php-wo/{{site_name}}/php-fpm.pid
+error_log = {{webroot}}/logs/php/php-fpm-error.log
+log_level = notice
+emergency_restart_threshold = 10
+emergency_restart_interval = 1m
+process_control_timeout = 10s
+daemonize = no
+
+[{{pool_name}}]
+listen = /run/php-wo/{{site_name}}/php-fpm.sock
+listen.mode = 0660
+listen.backlog = 32768
+
+pm = {{pm}}
+pm.max_children = {{max_children}}
+{{#is_dynamic}}
+pm.start_servers = {{start_servers}}
+pm.min_spare_servers = {{min_spare_servers}}
+pm.max_spare_servers = {{max_spare_servers}}
+{{/is_dynamic}}
+pm.max_requests = 1500
+pm.status_path = /status
+ping.path = /ping
+
+request_terminate_timeout = 300
+request_slowlog_timeout = 10s
+slowlog = {{webroot}}/logs/php/php-fpm-slow.log
+
+chdir = {{webroot}}/htdocs
+catch_workers_output = yes
+decorate_workers_output = no
+clear_env = yes
+
+env[TMP] = {{webroot}}/tmp
+env[TMPDIR] = {{webroot}}/tmp
+env[TEMP] = {{webroot}}/tmp
