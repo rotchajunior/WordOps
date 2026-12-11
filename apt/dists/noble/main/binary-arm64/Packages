@@ -1,0 +1,35 @@
+Package: nginx-custom
+Version: 1.30.9-1wo~noble
+Architecture: arm64
+Maintainer: WordOps Fork <apt@rotchajunior.github.io>
+Depends: libc6, libpcre2-8-0, libssl3t64, zlib1g, libmaxminddb0
+Conflicts: nginx-core, nginx-full, nginx-light, nginx-extras, nginx-ee
+Replaces: nginx-core, nginx-full, nginx-light, nginx-extras, nginx-ee, nginx-common
+Provides: nginx, httpd
+Filename: pool/noble/main/n/nginx-wo/nginx-custom_1.30.9-1wo~noble_arm64.deb
+Size: 4066438
+MD5sum: 9c75a32381f9dd4ac322e0314c9a8600
+SHA1: b9722735ca40c63509046b95d43da70aa9c3a664
+SHA256: de5cd6fd2d5b7aa40d46b6f03e4a7bb6e4b89c3bc9a80c38ac3ed2b655e15446
+Section: httpd
+Priority: optional
+Description: WordOps custom Nginx 1.30.9 with dynamic NAXSI & GeoIP2 modules
+ Custom Nginx 1.30.9 compiled with --with-compat, HTTP/3 QUIC, Brotli,
+ FastCGI/Redis caching, VTS, Headers-More, and dynamic security modules:
+ wargio/naxsi (1.8) and ngx_http_geoip2_module (3.4).
+
+Package: nginx-wo
+Version: 1.30.9-1wo~noble
+Architecture: arm64
+Maintainer: WordOps Fork <apt@rotchajunior.github.io>
+Depends: nginx-custom (= 1.30.9-1wo~noble)
+Filename: pool/noble/main/n/nginx-wo/nginx-wo_1.30.9-1wo~noble_arm64.deb
+Size: 612
+MD5sum: 52d8a225910299efe07edfa54a21c6fa
+SHA1: 9ded233cd8e18b66d69b67894393f301e3725241
+SHA256: 1913ecd59f8ed0968b4651c61285b3f1b0bb8b86daa54acaafa33881ca79c44e
+Section: httpd
+Priority: optional
+Description: WordOps Nginx metapackage (depends on nginx-custom with NAXSI & GeoIP2)
+ Metapackage installing WordOps nginx-custom with dynamic NAXSI WAF and GeoIP2 modules.
+

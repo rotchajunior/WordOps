@@ -1,0 +1,32 @@
+Architectures: amd64 arm64
+Codename: noble
+Components: main
+Date: Fri, 11 Dec 2026 03:10:11 +0000
+Description: WordOps custom Nginx with dynamic NAXSI & GeoIP2 modules
+Label: WordOps Nginx-wo
+Origin: WordOps Fork
+Suite: noble
+MD5Sum:
+ c1d85a2d8ecf52ecbfac1701102b4591              226 Release
+ 0bd67ec4992195ee7ab167f87e48c866             1539 main/binary-amd64/Packages
+ fc7d2be6bd4538ce7671c4d0de80c835              774 main/binary-amd64/Packages.gz
+ 1c5684924c4dda58ee40868ae84e2634             1539 main/binary-arm64/Packages
+ 3cb78b97975ce49d1ccfb1b86150ce0d              777 main/binary-arm64/Packages.gz
+SHA1:
+ ec39110985e53df496160d428444b5a96afe9e23              226 Release
+ 55edcd046ad67d4d32767df2a76779e77fd8f0a2             1539 main/binary-amd64/Packages
+ 6e06d205db3c6793672692b4a1d0267d0ab5f26a              774 main/binary-amd64/Packages.gz
+ c3510c1d31a653eec65eff4d59bf8d049480ffe3             1539 main/binary-arm64/Packages
+ 8b781839d717c17a0dc137796aa8e04dc2911519              777 main/binary-arm64/Packages.gz
+SHA256:
+ 1371d7d796d409760dd14b47dc97586f119d3726929540fcc185c9443ec69f37              226 Release
+ 73e79b8e0539509fabffb23dd97e57b60e0aad5a70cad378d47de37f89010730             1539 main/binary-amd64/Packages
+ da0070c7ff0f2cd9aaf94ad59ed592e29cb237106c2e74836614e6e6e90172e9              774 main/binary-amd64/Packages.gz
+ 9745b94b95fc0d8ad13f41c989bef670ec782159ca15c3fcc607dfb2aabdcfb0             1539 main/binary-arm64/Packages
+ d0c816b7da659254c43e93471fa6aac4ade8925d0ea560fb1d24e89a18b083f0              777 main/binary-arm64/Packages.gz
+SHA512:
+ 767f812dd6006fb660d3bc3881b99c95b005aa842120bf91d4fb1d8dc19531e4111c377c2f39887ae10baf7ba67810e523db88cfaa395703dd186bcb9c9afc8b              226 Release
+ 262547a269b82d41a70b20e041a3097966b0c0cab4371ea3f9efd5a60a48fe5d41d4e888db70496d8c5703d0110bdb9681d46d0fa31d4b6b4a63e1320fdf26e0             1539 main/binary-amd64/Packages
+ 08bc8b965efee3a20f0f7be93732fb7b798379c396e0315746111878c2ef7607cc43fdc90a0d5f8e2a33791c4fe1f50cfd5a909c717f63f87bb18d1e2fbf1bef              774 main/binary-amd64/Packages.gz
+ 920ddeae38de509a8a06d30c15ba213cd69216b00f18179a78d0efd83a96e94e95db57cfbc305dc4a89bbf74e567fcc9ffd02157be2ebb76c931e76ceb96f812             1539 main/binary-arm64/Packages
+ 77baee730384a2be34958829f64a2eba125a63744b28a215ee1b3fb4401f53febfd2671dfceba56b9ae3d640c3371dd8cf6b0ab18d926154fc49c90be06a9677              777 main/binary-arm64/Packages.gz

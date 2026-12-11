@@ -1,0 +1,51 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+
+Architectures: amd64 arm64
+Codename: bookworm
+Components: main
+Date: Fri, 11 Dec 2026 03:10:11 +0000
+Description: WordOps custom Nginx with dynamic NAXSI & GeoIP2 modules
+Label: WordOps Nginx-wo
+Origin: WordOps Fork
+Suite: bookworm
+MD5Sum:
+ 1c7780de8354c683e277d3a86d4b46ab              232 Release
+ c011b459816ab0ac0a6bcc555fb25b55             1557 main/binary-amd64/Packages
+ c52032cd87c15df58428d4db844bbe7e              781 main/binary-amd64/Packages.gz
+ 736a0ea03d4150ede1a3716586e6fd9c             1557 main/binary-arm64/Packages
+ 616810c330c517b1aac71771569764d6              781 main/binary-arm64/Packages.gz
+SHA1:
+ f067e4e02d9d7af3c4a8e46b9535e96807c73396              232 Release
+ 0a537612b24aa87f2894fae9cee98295837dafad             1557 main/binary-amd64/Packages
+ c6b9b263df1753bb0449c12bca20d6b6aa02164d              781 main/binary-amd64/Packages.gz
+ a9489f461d40e64cdcb67766bc729e2e9bcd9b36             1557 main/binary-arm64/Packages
+ af20c64fd014fbe04c813a122e34832598f05a8b              781 main/binary-arm64/Packages.gz
+SHA256:
+ 6db37c7641c6e8a69aa100578f0c1da02087eb4b86bff2cbda5159bda1e321d6              232 Release
+ 1d2142dc5f3544de4c4c28fc1d6a4a8cdb7df4de6fca358380a37610b5b6a889             1557 main/binary-amd64/Packages
+ ce2278561b8b851089d15e6d745909c504468dd0e36fdd17a2392ca8b0480a03              781 main/binary-amd64/Packages.gz
+ 0fdaa8611acbfac56969ad949f81c8254d45d0ab2b473a9e8be89f73963a1898             1557 main/binary-arm64/Packages
+ c5c14f196c031dd618f1c689da8f3d5dc0a6087c372d789da0891cc865fb0e4f              781 main/binary-arm64/Packages.gz
+SHA512:
+ adab7369e6df3ad324764ef85e2e216276e2c71377593cbf3ee8caac75983e437197fb6373cf7123f95c84e0a58e0a5f80bfdf82965287065d78b398c16b37bd              232 Release
+ e1739df59c6684f7ca8b58078aa0bc0c84cfe58269b9ced287e1d07ec11b4a43281ffcb37003eae11039b097dfd16c048132d1e515c19ef126c56e3c6d052ebd             1557 main/binary-amd64/Packages
+ 54cd8ffbd10c171c42355f2e7cc04291c7b44d4f3285c99fcd15c1753a6629a5e461d75392a4c4fe3cecfdbef1335c0c956953babad267c79a86867b06f1caab              781 main/binary-amd64/Packages.gz
+ 5d13604f8a8087fa2346a5944d82c6074c501cb86a21ce919e1c9449abad5916369686bf1c65fcdf6d098c7063e0fcaf3197bbd04c34d07ebc6fe1aab9491184             1557 main/binary-arm64/Packages
+ 980ad662feb3fa2c42a58d30e873da4998cb3308da98aca434458f56e004ca910e2eb619a265870b21dea82434fd6b62105f9f6a766e91d5895737c80b7e5313              781 main/binary-arm64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCAAdFiEEnXxDuNhcniVQzjOGXeJFi4JmpmgFAmsbaZMACgkQXeJFi4Jm
+pmj0bA/6A0AKCjMdiP7zncMqO+GWZo/mbeWFcFWF4gnyPf1T/NaWn/3rBHqEAjue
+84VBmOfBsuTx+58skQu1deyITelPGNTyRpH4ApQf86iYbZAfE3Z0muz6Fc8TXLpZ
++EKwH8r01u5rMDQI2OlzJnluNeAjzpezIJ6hE6iaplXSHqSCprZpLiG9Bw2geqA2
+kvr1chTAef1SnCPUhA0d6p9lEsxBxCduwKV0+D8VaqXj1IKe0Lb4dlgx+UjaOgSg
+xRgvPjJUybvY1MAsyzHAHxV0SMKQvSEOIbmRi3WA77tEB7c6GEo8FoI/rAzoyB9M
+UmQyJgCtpcIESPgaTdDsNvTANmTLm0p03Sy2IVdf/bQ/QelaTshDzU+HKGq5zePs
+KHlR4OWHDzt9oazLjVyKEA4vi52bw+4US9h74z2dtdyUuyJHbPIegtQYcskOt1Er
+//CgwBPXwDMwtfue04mnpx37VBj2bGMYQhOc6mvD11ARwQyE0oEFD6QkQwp0wT4g
+7pQUt6d02lQv01Lm60gX06UUGGWcl/IiWdpanicAGFbVWUgN95Yle/7BlxwL9Zm6
+IkHXAVXxzDgQQ77drP4dutMhvnoNjfHzoVwyu1rHU+SGti+pN6n7zWrNNB5VChPb
+xivlcvdChNprXsx89yPOvw3+i8gcQr4m6rD5Dnp2tFG6rd2rvSk=
+=RdSs
+-----END PGP SIGNATURE-----

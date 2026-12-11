@@ -1,0 +1,35 @@
+Package: nginx-custom
+Version: 1.30.9-1wo~bookworm
+Architecture: arm64
+Maintainer: WordOps Fork <apt@rotchajunior.github.io>
+Depends: libc6, libpcre2-8-0, libssl3, zlib1g, libmaxminddb0
+Conflicts: nginx-core, nginx-full, nginx-light, nginx-extras, nginx-ee
+Replaces: nginx-core, nginx-full, nginx-light, nginx-extras, nginx-ee, nginx-common
+Provides: nginx, httpd
+Filename: pool/bookworm/main/n/nginx-wo/nginx-custom_1.30.9-1wo~bookworm_arm64.deb
+Size: 3574720
+MD5sum: 1e97b632546db7a2cd73704a08e1e4e1
+SHA1: de670d9ec433f1819338bed8e659861eae1e269f
+SHA256: a624f577f0b207d4f542ac715df454d6ccd61c0f3dbcde1bf76e0633e3165ba8
+Section: httpd
+Priority: optional
+Description: WordOps custom Nginx 1.30.9 with dynamic NAXSI & GeoIP2 modules
+ Custom Nginx 1.30.9 compiled with --with-compat, HTTP/3 QUIC, Brotli,
+ FastCGI/Redis caching, VTS, Headers-More, and dynamic security modules:
+ wargio/naxsi (1.8) and ngx_http_geoip2_module (3.4).
+
+Package: nginx-wo
+Version: 1.30.9-1wo~bookworm
+Architecture: arm64
+Maintainer: WordOps Fork <apt@rotchajunior.github.io>
+Depends: nginx-custom (= 1.30.9-1wo~bookworm)
+Filename: pool/bookworm/main/n/nginx-wo/nginx-wo_1.30.9-1wo~bookworm_arm64.deb
+Size: 800
+MD5sum: 0733db3fd6d76740b2429fd2c9d066cc
+SHA1: c2e9dd944c7d0731868b6233096d638a7749c70d
+SHA256: 1523e3463acf35547b91fbb06f73c9c49175119aceb5374d184d1d01082d1c33
+Section: httpd
+Priority: optional
+Description: WordOps Nginx metapackage (depends on nginx-custom with NAXSI & GeoIP2)
+ Metapackage installing WordOps nginx-custom with dynamic NAXSI WAF and GeoIP2 modules.
+
