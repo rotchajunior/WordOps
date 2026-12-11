@@ -1,0 +1,231 @@
+name: Build & Publish Nginx-wo APT Repo
+
+on:
+  workflow_dispatch:
+    inputs:
+      nginx_version:
+        description: 'Nginx version override (leave blank to auto-detect latest stable)'
+        required: false
+        default: ''
+      pkg_iteration:
+        description: 'Package iteration suffix (bump to rebuild same Nginx version)'
+        required: false
+        default: '1'
+      force_build:
+        description: 'Force rebuild even if version is already published'
+        type: boolean
+        required: false
+        default: false
+  schedule:
+    # Weekly check every Monday at 04:00 UTC for new stable Nginx / NAXSI / GeoIP2 releases
+    - cron: '0 4 * * 1'
+
+permissions:
+  contents: write
+  pages: write
+
+jobs:
+  detect:
+    runs-on: ubuntu-24.04
+    outputs:
+      nginx_version: ${{ steps.versions.outputs.nginx_version }}
+      naxsi_ref: ${{ steps.versions.outputs.naxsi_ref }}
+      geoip2_ref: ${{ steps.versions.outputs.geoip2_ref }}
+      cache_purge_ref: ${{ steps.versions.outputs.cache_purge_ref }}
+      vts_ref: ${{ steps.versions.outputs.vts_ref }}
+      pkg_iteration: ${{ steps.versions.outputs.pkg_iteration }}
+      should_build: ${{ steps.versions.outputs.should_build }}
+      release_stamp: ${{ steps.versions.outputs.release_stamp }}
+    steps:
+      - name: Detect latest upstream versions
+        id: versions
+        run: |
+          set -euo pipefail
+          NGINX_VER="${{ github.event.inputs.nginx_version }}"
+          if [ -z "$NGINX_VER" ]; then
+            NGINX_VER=$(curl -fsSL https://nginx.org/download/ \
+              | grep -oE 'nginx-[0-9]+\.[0-9]*[02468]\.[0-9]+\.tar\.gz' \
+              | sed -E 's/^nginx-([0-9.]+)\.tar\.gz$/\1/' \
+              | sort -Vu | tail -n 1)
+          fi
+          NAXSI_REF=$(curl -fsSL https://api.github.com/repos/wargio/naxsi/releases/latest | jq -r '.tag_name // "1.8"')
+          GEOIP2_REF=$(curl -fsSL https://api.github.com/repos/leev/ngx_http_geoip2_module/releases/latest | jq -r '.tag_name // "3.4"')
+          CACHE_PURGE_REF=$(curl -fsSL https://api.github.com/repos/nginx-modules/ngx_cache_purge/releases/latest | jq -r '.tag_name // "4.0.2"')
+          VTS_REF=$(curl -fsSL https://api.github.com/repos/vozlt/nginx-module-vts/releases/latest | jq -r '.tag_name // "v0.2.7"')
+          PKG_ITER="${{ github.event.inputs.pkg_iteration || '1' }}"
+          STAMP="${NGINX_VER}-${PKG_ITER}|naxsi:${NAXSI_REF}|geoip2:${GEOIP2_REF}"
+
+          PUBLISHED=""
+          if PUBLISHED=$(curl -fsSL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/apt/version.txt" 2>/dev/null); then
+            true
+          fi
+
+          SHOULD_BUILD="true"
+          if [ "${{ github.event.inputs.force_build }}" != "true" ] && [ "$PUBLISHED" = "$STAMP" ]; then
+            SHOULD_BUILD="false"
+          fi
+
+          echo "nginx_version=${NGINX_VER}" >> "$GITHUB_OUTPUT"
+          echo "naxsi_ref=${NAXSI_REF}" >> "$GITHUB_OUTPUT"
+          echo "geoip2_ref=${GEOIP2_REF}" >> "$GITHUB_OUTPUT"
+          echo "cache_purge_ref=${CACHE_PURGE_REF}" >> "$GITHUB_OUTPUT"
+          echo "vts_ref=${VTS_REF}" >> "$GITHUB_OUTPUT"
+          echo "pkg_iteration=${PKG_ITER}" >> "$GITHUB_OUTPUT"
+          echo "release_stamp=${STAMP}" >> "$GITHUB_OUTPUT"
+          echo "should_build=${SHOULD_BUILD}" >> "$GITHUB_OUTPUT"
+
+          echo "Detected: ${STAMP} (published=${PUBLISHED:-none}, should_build=${SHOULD_BUILD})"
+
+  build:
+    needs: detect
+    if: needs.detect.outputs.should_build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: noble
+            image: ubuntu:24.04
+            arch: amd64
+            runner: ubuntu-24.04
+          - distro: noble
+            image: ubuntu:24.04
+            arch: arm64
+            runner: ubuntu-24.04-arm
+          - distro: bookworm
+            image: debian:12
+            arch: amd64
+            runner: ubuntu-24.04
+          - distro: bookworm
+            image: debian:12
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build .deb packages inside ${{ matrix.image }} (${{ matrix.arch }})
+        run: |
+          mkdir -p "${{ github.workspace }}/out-${{ matrix.distro }}-${{ matrix.arch }}"
+          chmod +x packaging/nginx/build-deb.sh
+          docker run --rm \
+            -v "${{ github.workspace }}:/workspace:ro" \
+            -v "${{ github.workspace }}/out-${{ matrix.distro }}-${{ matrix.arch }}:/out" \
+            -e NGINX_VERSION="${{ needs.detect.outputs.nginx_version }}" \
+            -e NAXSI_REF="${{ needs.detect.outputs.naxsi_ref }}" \
+            -e GEOIP2_REF="${{ needs.detect.outputs.geoip2_ref }}" \
+            -e CACHE_PURGE_REF="${{ needs.detect.outputs.cache_purge_ref }}" \
+            -e VTS_REF="${{ needs.detect.outputs.vts_ref }}" \
+            -e PKG_ITERATION="${{ needs.detect.outputs.pkg_iteration }}" \
+            -e DISTRO_CODENAME="${{ matrix.distro }}" \
+            -e OUT_DIR=/out \
+            -e REPO_DIR=/workspace \
+            "${{ matrix.image }}" \
+            /bin/bash /workspace/packaging/nginx/build-deb.sh
+
+      - name: Upload built .deb artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: debs-${{ matrix.distro }}-${{ matrix.arch }}
+          path: out-${{ matrix.distro }}-${{ matrix.arch }}/*.deb
+          if-no-files-found: error
+
+  publish-apt:
+    needs: [detect, build]
+    if: needs.detect.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout main (for public GPG key)
+        uses: actions/checkout@v4
+        with:
+          path: main-src
+
+      - name: Download all built .deb artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Install APT repository tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dpkg-dev apt-utils gnupg
+
+      - name: Import GPG signing key
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.gnupg && chmod 700 ~/.gnupg
+          printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+
+      - name: Build GPG-signed APT repository
+        env:
+          APT_GPG_FINGERPRINT: ${{ secrets.APT_GPG_FINGERPRINT }}
+          RELEASE_STAMP: ${{ needs.detect.outputs.release_stamp }}
+        run: |
+          set -euo pipefail
+          REPO_ROOT="${{ github.workspace }}/gh-pages-out"
+          APT_ROOT="${REPO_ROOT}/apt"
+          mkdir -p "${APT_ROOT}"
+
+          # Publish public GPG key in both ASCII and binary formats
+          cp main-src/repo-nginx.key "${APT_ROOT}/wordops-nginx.key"
+          gpg --dearmor < main-src/repo-nginx.key > "${APT_ROOT}/wordops-nginx.gpg"
+
+          for DISTRO in noble bookworm; do
+            mkdir -p "${APT_ROOT}/pool/${DISTRO}/main/n/nginx-wo"
+            for ARCH in amd64 arm64; do
+              cp "artifacts/debs-${DISTRO}-${ARCH}/"*.deb "${APT_ROOT}/pool/${DISTRO}/main/n/nginx-wo/"
+            done
+
+            for ARCH in amd64 arm64; do
+              BIN_DIR="${APT_ROOT}/dists/${DISTRO}/main/binary-${ARCH}"
+              mkdir -p "${BIN_DIR}"
+              (
+                cd "${APT_ROOT}"
+                dpkg-scanpackages --arch "${ARCH}" "pool/${DISTRO}/main/n/nginx-wo" > "dists/${DISTRO}/main/binary-${ARCH}/Packages"
+                gzip -9 -k -f "dists/${DISTRO}/main/binary-${ARCH}/Packages"
+              )
+            done
+
+            cat > "/tmp/apt-ftparchive-${DISTRO}.conf" << EOF
+          APT::FTPArchive::Release {
+            Origin "WordOps Fork";
+            Label "WordOps Nginx-wo";
+            Suite "${DISTRO}";
+            Codename "${DISTRO}";
+            Architectures "amd64 arm64";
+            Components "main";
+            Description "WordOps custom Nginx with dynamic NAXSI & GeoIP2 modules";
+          };
+          EOF
+            (
+              cd "${APT_ROOT}/dists/${DISTRO}"
+              apt-ftparchive -c "/tmp/apt-ftparchive-${DISTRO}.conf" release . > Release
+              gpg --batch --yes --default-key "${APT_GPG_FINGERPRINT}" --digest-algo SHA256 -abs -o Release.gpg Release
+              gpg --batch --yes --default-key "${APT_GPG_FINGERPRINT}" --digest-algo SHA256 --clearsign -o InRelease Release
+            )
+          done
+
+          printf '%s\n' "${RELEASE_STAMP}" > "${APT_ROOT}/version.txt"
+          touch "${REPO_ROOT}/.nojekyll"
+          cat > "${REPO_ROOT}/index.html" << EOF
+          <!doctype html>
+          <html><head><meta charset="utf-8"><title>WordOps Nginx APT Repository</title></head>
+          <body>
+          <h1>WordOps Nginx-wo APT Repository</h1>
+          <p>Latest build: <code>${RELEASE_STAMP}</code></p>
+          <p>Distributions: <code>noble</code> (Ubuntu 24.04), <code>bookworm</code> (Debian 12) — <code>amd64</code> &amp; <code>arm64</code></p>
+          <p>Public key: <a href="apt/wordops-nginx.gpg">apt/wordops-nginx.gpg</a></p>
+          </body></html>
+          EOF
+
+      - name: Publish to gh-pages branch
+        run: |
+          set -euo pipefail
+          cd "${{ github.workspace }}/gh-pages-out"
+          git init -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "apt: publish nginx-wo ${{ needs.detect.outputs.release_stamp }}"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push --force origin gh-pages
